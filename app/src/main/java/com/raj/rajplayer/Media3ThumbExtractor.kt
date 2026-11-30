@@ -60,7 +60,7 @@ object Media3ThumbExtractor {
     private val idleRelease = Runnable { releaseGlAndExo() }
 
     private fun cacheFile(ctx: Context, key: String): File {
-        val dir = File(ctx.cacheDir, "thumbs_v4")
+        val dir = File(ctx.cacheDir, "thumbs_v5")
         if (!dir.exists()) dir.mkdirs()
         val digest = MessageDigest.getInstance("MD5").digest(key.toByteArray())
         val hex = digest.joinToString("") { "%02x".format(it) }
@@ -130,9 +130,54 @@ object Media3ThumbExtractor {
         } catch (_: Exception) {}
     }
 
+    private fun decodeEmbeddedFast(bytes: ByteArray): Bitmap? {
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            var sample = 1
+            while (opts.outWidth / (sample * 2) >= 320 && opts.outHeight / (sample * 2) >= 180) {
+                sample *= 2
+            }
+            val dec = BitmapFactory.Options().apply { inSampleSize = sample }
+            val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, dec) ?: return null
+            downscale(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractEmbeddedCover(ctx: Context, uri: Uri): Bitmap? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                mmr.setDataSource(uri.path)
+            } else {
+                try {
+                    mmr.setDataSource(ctx, uri)
+                } catch (_: Exception) {
+                    ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        mmr.setDataSource(pfd.fileDescriptor)
+                    }
+                }
+            }
+            val pic = mmr.embeddedPicture
+            if (pic != null && pic.isNotEmpty()) decodeEmbeddedFast(pic) else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { mmr.release() } catch (_: Exception) {}
+        }
+    }
+
     fun extractFast(ctx: Context, uri: Uri, isAudio: Boolean, durMs: Long = 0L): Bitmap? {
         val key = uri.toString()
         readDisk(ctx, key)?.let { return it }
+
+        // Stage 0: Original embedded cover/poster thumbnail first (fast metadata read, no decode)
+        extractEmbeddedCover(ctx, uri)?.let { cover ->
+            writeDisk(ctx, key, cover)
+            return cover
+        }
 
         var darkBackup: Bitmap? = null
 

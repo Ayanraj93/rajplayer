@@ -102,7 +102,7 @@ class MainActivity : Activity() {
     }
 
     private val ui = Handler(Looper.getMainLooper())
-    private val cache = LruCache<String, Bitmap>(240)
+    private val cache = LruCache<String, Bitmap>(420)
     private fun makeLifoPool(threads: Int): java.util.concurrent.ThreadPoolExecutor {
         val q = object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable): Boolean = offerFirst(e)
@@ -825,6 +825,41 @@ class MainActivity : Activity() {
     }
 
     // ================= long-press menu =================
+    private fun shareUris(uris: List<Uri>) {
+        val valid = uris.filter { it.scheme != "file" }
+        val list = if (valid.isNotEmpty()) valid else uris
+        if (list.isEmpty()) {
+            toast("Select videos first")
+            return
+        }
+        try {
+            if (list.size == 1) {
+                val u = list[0]
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = if (isAudio(u)) "audio/*" else "video/*"
+                    putExtra(Intent.EXTRA_STREAM, u)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "Share"))
+            } else {
+                val allAud = list.all { isAudio(it) }
+                val allVid = list.none { isAudio(it) }
+                val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = when {
+                        allAud -> "audio/*"
+                        allVid -> "video/*"
+                        else -> "*/*"
+                    }
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(list))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "Share ${list.size} items"))
+            }
+        } catch (_: Exception) {
+            toast("Unable to share selected file(s)")
+        }
+    }
+
     private fun rowMenu(chosen: Item) {
         val u = chosen.uri ?: return
         val v = shown.firstOrNull { it.uri == u } ?: return
@@ -834,12 +869,14 @@ class MainActivity : Activity() {
             "Details / Info",
             "Select (tick)",
             "Play",
+            "Share",
             if (fav) "Remove from Playlist" else "Add to Playlist",
             "Delete"
         ) else arrayOf(
             "Details / Info",
             "Select (tick)",
             "Play",
+            "Share",
             if (fav) "Remove from Playlist" else "Add to Playlist",
             "Convert to Audio",
             "Delete"
@@ -855,19 +892,20 @@ class MainActivity : Activity() {
                         showHome()
                     }
                     2 -> playList(shown, shown.indexOfFirst { it.uri == u })
-                    3 -> {
+                    3 -> shareUris(listOf(u))
+                    4 -> {
                         val added = Prefs.toggleFav(this, u.toString())
                         toast(if (added) "Added to Playlist" else "Removed from Playlist")
                         if (tab == 2) showHome()
                     }
-                    4 -> if (aud) {
+                    5 -> if (aud) {
                         selected.clear()
                         selected.add(u.toString())
                         confirmDelete()
                     } else {
                         Hooks.convert(this, listOf(u), listOf(v.name), null)
                     }
-                    5 -> {
+                    6 -> {
                         selected.clear()
                         selected.add(u.toString())
                         confirmDelete()
@@ -1383,6 +1421,12 @@ class MainActivity : Activity() {
             selCountTv = cnt
             head.addView(cnt, LinearLayout.LayoutParams(0, WC, 1f))
             head.addView(sym("\u2611", ic) { selectAll() })
+            head.addView(sym("\uD83D\uDCE4", ic) {
+                val chosen = (shown + videos + audios).distinctBy { it.uri.toString() }
+                    .filter { selected.contains(it.uri.toString()) }
+                if (chosen.isEmpty()) toast("Select videos first")
+                else shareUris(chosen.map { it.uri })
+            })
             if (conversionSelectMode) {
                 head.addView(sym("\uD83C\uDFB5", ic) {
                     val chosen = shown.filter { selected.contains(it.uri.toString()) }
@@ -1449,7 +1493,7 @@ class MainActivity : Activity() {
                 searchOn = false
                 query = ""
                 selected.clear()
-                toast("Video conversion mode: select videos")
+                toast("Select videos to Share or Convert")
                 showHome()
                 true
             }
@@ -1517,7 +1561,7 @@ class MainActivity : Activity() {
             urlEt.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus && urlEt.text.isNullOrBlank()) {
                     try {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
                         if (clip.startsWith("http://", true) || clip.startsWith("https://", true) ||
                             clip.startsWith("rtsp://", true) || clip.startsWith("magnet:?", true) ||
@@ -1553,7 +1597,7 @@ class MainActivity : Activity() {
                 var u = urlEt.text.toString().trim()
                 if (u.isEmpty()) {
                     try {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
                         if (clip.isNotEmpty()) {
                             urlEt.setText(clip)
