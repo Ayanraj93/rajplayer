@@ -575,14 +575,17 @@ class MainActivity : Activity() {
             val widthCol = if (video) c.getColumnIndex(MediaStore.MediaColumns.WIDTH) else -1
             val heightCol = if (video) c.getColumnIndex(MediaStore.MediaColumns.HEIGHT) else -1
             while (c.moveToNext()) {
+                val dur = if (durationCol >= 0) c.getLong(durationCol) else 0L
+                val sz = if (sizeCol >= 0) c.getLong(sizeCol) else 0L
+                if (sz <= 0L || (!video && dur <= 0L && sz < 4096L)) continue
                 val w = if (widthCol >= 0) c.getInt(widthCol) else 0
                 val h = if (heightCol >= 0) c.getInt(heightCol) else 0
                 out.add(
                     V(
                         if (nameCol >= 0) c.getString(nameCol) ?: "media" else "media",
                         ContentUris.withAppendedId(base, c.getLong(idCol)),
-                        if (durationCol >= 0) c.getLong(durationCol) else 0L,
-                        if (sizeCol >= 0) c.getLong(sizeCol) else 0L,
+                        dur,
+                        sz,
                         if (pathCol >= 0) c.getString(pathCol) ?: "" else "",
                         if (dateCol >= 0) c.getLong(dateCol) else 0L,
                         w, h

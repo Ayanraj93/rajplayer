@@ -215,7 +215,7 @@ object Engine {
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
-                    Player.STATE_READY -> { active = true; surfaceRecoveryCount = 0; if (exo.isPlaying) holdLocks(); notifyChanged() }
+                    Player.STATE_READY -> { active = true; surfaceRecoveryCount = 0; consecutiveSkipErrors = 0; if (exo.isPlaying) holdLocks(); notifyChanged() }
                     Player.STATE_ENDED -> onEnded()
                     Player.STATE_BUFFERING -> notifyChanged()
                     Player.STATE_IDLE -> notifyChanged()
@@ -228,6 +228,7 @@ object Engine {
             override fun onRenderedFirstFrame() {
                 notifyChanged()
             }
+            private var consecutiveSkipErrors = 0
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val errText = generateSequence(error as Throwable?) { it.cause }
                     .mapNotNull { it.message }
@@ -312,6 +313,16 @@ object Engine {
                 videoDecoderName = "Error (${error.errorCodeName}, $dav1dState): $detail"
                 Toast.makeText(app, "Playback error: ${error.errorCodeName} ($dav1dState) $detail", Toast.LENGTH_LONG).show()
                 notifyChanged()
+            
+                if (!isVideo && items.size > 1 && consecutiveSkipErrors < items.size) {
+                    consecutiveSkipErrors++
+                    main.postDelayed({
+                        try {
+                            if (items.size > 1) next(app)
+                        } catch (_: Exception) {}
+                    }, 150L)
+                    return
+                }
             }
         })
         exo.addAnalyticsListener(object : AnalyticsListener {
