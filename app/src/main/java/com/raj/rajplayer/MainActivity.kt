@@ -84,6 +84,9 @@ class MainActivity : Activity() {
     private var permissionGrantedAtPause = false
     private var dirty = true
     private var tab = 0
+    private var curListView: ListView? = null
+    private val tabScrollPos = HashMap<Int, Pair<Int, Int>>()
+    private var pendingStreamUrl: String? = null
     private var openFolder: String? = null
     private var searchOn = false
     private var query = ""
@@ -186,12 +189,25 @@ class MainActivity : Activity() {
         } else {
             showHome()
             startSettingsGearAnimation()
+            val pending = pendingStreamUrl
+            if (pending != null) {
+                pendingStreamUrl = null
+                ui.post { streamDialog(pending) }
+            }
         }
         ui.post(miniTick)
         if (hasPerm()) Power.askOnce(this)
     }
 
+    private fun saveListScroll() {
+        val lv = curListView ?: return
+        if (lv.childCount > 0) {
+            tabScrollPos[tab] = lv.firstVisiblePosition to (lv.getChildAt(0)?.top ?: 0)
+        }
+    }
+
     override fun onPause() {
+        saveListScroll()
         permissionGrantedAtPause = hasFullMediaPerm() && hasAllFilesAccess()
         stopSettingsGearAnimation()
         super.onPause()
@@ -265,8 +281,34 @@ class MainActivity : Activity() {
             u = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             val cd = i.clipData
             if (u == null && cd != null && cd.itemCount > 0) u = cd.getItemAt(0).uri
+            if (u == null) {
+                val txt = i.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: ""
+                val link = Regex("(magnet:\\?[^\\s]+|https?://[^\\s]+|rtsp://[^\\s]+)", RegexOption.IGNORE_CASE)
+                    .find(txt)?.value
+                if (link != null) {
+                    val low = link.lowercase()
+                    if (low.startsWith("magnet:?") || low.endsWith(".torrent") || low.contains(".torrent?")) {
+                        pendingStreamUrl = link
+                        return false
+                    }
+                    val pi = Intent(this, PlayerActivity::class.java)
+                    pi.data = Uri.parse(link)
+                    startActivity(pi)
+                    return true
+                }
+            }
         } else if (i.action == Intent.ACTION_VIEW) {
             u = i.data
+            if (u != null) {
+                val raw = u.toString()
+                val low = raw.lowercase()
+                if (u.scheme.equals("magnet", true) || low.endsWith(".torrent") ||
+                    low.contains(".torrent?") || i.type == "application/x-bittorrent"
+                ) {
+                    pendingStreamUrl = raw
+                    return false
+                }
+            }
         }
         if (u == null) return false
         openUri(u, i.type)
@@ -745,6 +787,7 @@ class MainActivity : Activity() {
     // ================= play =================
     private fun playList(list: List<V>, index: Int) {
         if (index < 0 || index >= list.size) return
+        saveListScroll()
         Prefs.setAudioModeSession(this, false)
         AudioActivity.audioModeSession = false
         val cur = list[index]
@@ -794,10 +837,22 @@ class MainActivity : Activity() {
         when {
             low.startsWith("magnet:?") || low.endsWith(".torrent") || low.contains(".torrent?") -> {
                 try {
-                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(u))
-                    startActivity(i)
+                    val base = Intent(Intent.ACTION_VIEW, Uri.parse(u))
+                    val others = packageManager.queryIntentActivities(base, 0)
+                        .filter { it.activityInfo?.packageName != packageName }
+                    if (others.isNotEmpty()) {
+                        val ai = others[0].activityInfo
+                        val ext = Intent(Intent.ACTION_VIEW, Uri.parse(u)).apply {
+                            setClassName(ai.packageName, ai.name)
+                        }
+                        startActivity(ext)
+                    } else {
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Magnet Link", u))
+                        toast("Magnet link ready (copied). Install a torrent engine app to stream P2P torrents.")
+                    }
                 } catch (_: Exception) {
-                    toast("Install a torrent player/client to open magnet or .torrent links")
+                    toast("Unable to open magnet/torrent link")
                 }
             }
             low.startsWith("http://") || low.startsWith("https://") || low.startsWith("rtsp://") -> {
@@ -809,22 +864,49 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun streamDialog() {
+    private fun streamDialog(prefill: String? = null) {
         val et = EditText(this)
         et.hint = "Enter the magnet, HTTP or the url of torrent"
         et.setSingleLine(true)
+        var initial = prefill?.trim() ?: ""
+        if (initial.isEmpty()) {
+            try {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
+                if (clip.startsWith("http://", true) || clip.startsWith("https://", true) ||
+                    clip.startsWith("rtsp://", true) || clip.startsWith("magnet:?", true) ||
+                    clip.endsWith(".torrent", true)
+                ) initial = clip
+            } catch (_: Exception) {}
+        }
+        if (initial.isNotEmpty()) {
+            et.setText(initial)
+            et.setSelection(initial.length)
+        }
+        val pad = LinearLayout(this)
+        pad.orientation = LinearLayout.VERTICAL
+        pad.setPadding(dp(18), dp(10), dp(18), dp(4))
+        pad.addView(et)
         AlertDialog.Builder(this)
-            .setTitle("Play Direct Stream")
-            .setView(et)
+            .setTitle("Magnet / HTTP / Torrent Stream")
+            .setView(pad)
             .setPositiveButton("Play") { _, _ ->
                 val u = et.text.toString().trim()
-                openStreamOrMagnet(u)
+                if (u.isNotEmpty()) openStreamOrMagnet(u)
+                else toast("Enter a magnet, HTTP, or torrent URL")
+            }
+            .setNeutralButton("Paste") { _, _ ->
+                try {
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
+                    if (clip.isNotEmpty()) streamDialog(clip)
+                    else toast("Clipboard is empty")
+                } catch (_: Exception) {}
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    // ================= long-press menu =================
     private fun shareUris(uris: List<Uri>) {
         val valid = uris.filter { it.scheme != "file" }
         val list = if (valid.isNotEmpty()) valid else uris
@@ -1395,6 +1477,7 @@ class MainActivity : Activity() {
 
     // ================= Home =================
     private fun showHome() {
+        if (!inSettings) saveListScroll()
         inSettings = false
         val tc = Prefs.text(this)
         val ac = Prefs.accent(this)
@@ -1484,17 +1567,39 @@ class MainActivity : Activity() {
             brand.ellipsize = android.text.TextUtils.TruncateAt.END
             brandRow.addView(brand, LinearLayout.LayoutParams(0, WC, 1f))
 
-            // Long-press avoids accidental conversion selection while tapping the title.
+            // Long-press on Love Player opens Multiple Features menu
             brandRow.setOnLongClickListener {
-                selectMode = true
-                conversionSelectMode = true
-                tab = 0
-                openFolder = null
-                searchOn = false
-                query = ""
-                selected.clear()
-                toast("Select videos to Share or Convert")
-                showHome()
+                val feats = arrayOf(
+                    "Magnet / HTTP / Torrent Stream",
+                    "Multiple Share / Select Videos",
+                    "Convert Multiple Videos to Audio"
+                )
+                AlertDialog.Builder(this)
+                    .setTitle("Love Player Features")
+                    .setItems(feats) { _, which ->
+                        when (which) {
+                            0 -> streamDialog()
+                            1 -> {
+                                selectMode = true
+                                conversionSelectMode = false
+                                selected.clear()
+                                toast("Select items to Share, Playlist, or Delete")
+                                showHome()
+                            }
+                            2 -> {
+                                selectMode = true
+                                conversionSelectMode = true
+                                tab = 0
+                                openFolder = null
+                                searchOn = false
+                                query = ""
+                                selected.clear()
+                                toast("Select videos to Convert or Share")
+                                showHome()
+                            }
+                        }
+                    }
+                    .show()
                 true
             }
             head.addView(brandRow, LinearLayout.LayoutParams(0, WC, 1f))
@@ -1539,86 +1644,6 @@ class MainActivity : Activity() {
         })
         if (!conversionSelectMode) root.addView(navRow)
 
-        if (!selectMode && !conversionSelectMode) {
-            val streamBar = LinearLayout(this)
-            streamBar.orientation = LinearLayout.HORIZONTAL
-            streamBar.gravity = Gravity.CENTER_VERTICAL
-            val sbBg = GradientDrawable()
-            sbBg.cornerRadius = dp(12).toFloat()
-            sbBg.setColor(0x5522262E.toInt())
-            sbBg.setStroke(dp(1), 0x33FFFFFF.toInt())
-            streamBar.background = sbBg
-            streamBar.setPadding(dp(12), dp(4), dp(6), dp(4))
-
-            val urlEt = EditText(this)
-            urlEt.hint = "Enter the magnet, HTTP or the url of torrent"
-            urlEt.setHintTextColor(0xB3E0E0E0.toInt())
-            urlEt.setTextColor(Color.WHITE)
-            urlEt.textSize = 13.5f
-            urlEt.setSingleLine(true)
-            urlEt.background = null
-            urlEt.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
-            urlEt.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus && urlEt.text.isNullOrBlank()) {
-                    try {
-                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
-                        if (clip.startsWith("http://", true) || clip.startsWith("https://", true) ||
-                            clip.startsWith("rtsp://", true) || clip.startsWith("magnet:?", true) ||
-                            clip.endsWith(".torrent", true)
-                        ) {
-                            urlEt.setText(clip)
-                            urlEt.setSelection(clip.length)
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
-            urlEt.setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO ||
-                    actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
-                ) {
-                    val u = urlEt.text.toString().trim()
-                    if (u.isNotEmpty()) openStreamOrMagnet(u)
-                    true
-                } else false
-            }
-
-            val goBtn = TextView(this)
-            goBtn.text = "\u25B6"
-            goBtn.textSize = 16f
-            goBtn.setTextColor(Color.WHITE)
-            goBtn.gravity = Gravity.CENTER
-            val goBg = GradientDrawable()
-            goBg.cornerRadius = dp(9).toFloat()
-            goBg.setColor(ac)
-            goBtn.background = goBg
-            goBtn.setPadding(dp(12), dp(6), dp(12), dp(6))
-            goBtn.setOnClickListener {
-                var u = urlEt.text.toString().trim()
-                if (u.isEmpty()) {
-                    try {
-                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
-                        if (clip.isNotEmpty()) {
-                            urlEt.setText(clip)
-                            urlEt.setSelection(clip.length)
-                            u = clip
-                        }
-                    } catch (_: Exception) {}
-                }
-                if (u.isNotEmpty()) openStreamOrMagnet(u)
-                else toast("Paste a magnet, HTTP, or torrent URL")
-            }
-
-            streamBar.addView(urlEt, LinearLayout.LayoutParams(0, WC, 1f))
-            val goLp = LinearLayout.LayoutParams(WC, WC)
-            goLp.marginStart = dp(6)
-            streamBar.addView(goBtn, goLp)
-
-            val sbLp = LinearLayout.LayoutParams(MP, WC)
-            sbLp.setMargins(0, dp(2), 0, dp(6))
-            root.addView(streamBar, sbLp)
-        }
 
         if (searchOn && !conversionSelectMode) {
             val se = EditText(this)
@@ -1726,13 +1751,33 @@ class MainActivity : Activity() {
         if (tab == 0 && Build.VERSION.SDK_INT >= 30 && !hasAllFilesAccess()) col.addView(button("Allow All Files Access (Show All 4K / MKV Videos)", ac) { openAllFilesSettings() })
         val lv = ListView(this)
         lv.divider = null
+        lv.isVerticalScrollBarEnabled = false
         lv.isFastScrollEnabled = true
         lv.isFastScrollAlwaysVisible = items.size > 12
         lv.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         lv.setFriction(android.view.ViewConfiguration.getScrollFriction() * 0.65f)
+        curListView = lv
         val ad = makeAdapter(items, tc, ac)
         curAdapter = ad
         lv.adapter = ad
+        if (q.isEmpty()) {
+            val saved = tabScrollPos[tab]
+            if (saved != null && saved.first < items.size) {
+                lv.setSelectionFromTop(saved.first, saved.second)
+            }
+        }
+        lv.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {
+                if (q.isEmpty() && view != null && view.childCount > 0) {
+                    tabScrollPos[tab] = view.firstVisiblePosition to (view.getChildAt(0)?.top ?: 0)
+                }
+            }
+            override fun onScroll(view: android.widget.AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
+                if (q.isEmpty() && view != null && view.childCount > 0) {
+                    tabScrollPos[tab] = firstVisibleItem to (view.getChildAt(0)?.top ?: 0)
+                }
+            }
+        })
         lv.setOnItemClickListener { _, _, i, _ ->
             val chosen = items[i]
             if (chosen.tag.startsWith("F:")) {
