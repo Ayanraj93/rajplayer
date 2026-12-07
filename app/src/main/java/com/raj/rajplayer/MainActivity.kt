@@ -1047,12 +1047,185 @@ class MainActivity : Activity() {
             toast("Tick some items first")
             return
         }
+        val cnt = selected.size
+        val opts = arrayOf(
+            "Normal Delete ($cnt file${if (cnt > 1) "s" else ""})",
+            "Permanent Shred Delete (No Recovery)"
+        )
         AlertDialog.Builder(this)
-            .setTitle("Delete?")
-            .setMessage(selected.size.toString() + " file(s) will be deleted permanently.")
-            .setPositiveButton("Delete") { _, _ -> doDelete() }
+            .setTitle("Delete $cnt file${if (cnt > 1) "s" else ""}?")
+            .setItems(opts) { _, which ->
+                when (which) {
+                    0 -> doDelete()
+                    1 -> confirmHardShred()
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ -> if (!selectMode) selected.clear() }
+            .setOnCancelListener { if (!selectMode) selected.clear() }
+            .show()
+    }
+
+    private fun confirmHardShred() {
+        if (Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
+            AlertDialog.Builder(this)
+                .setTitle("All Files Access Required")
+                .setMessage("3-Pass Hard Shred ke liye 'All Files Access' permission on karein taaki file ke andar ka data overwrite ho sake.")
+                .setPositiveButton("Allow Now") { _, _ ->
+                    try {
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        } catch (_: Exception) {}
+                    }
+                }
+                .setNegativeButton("Cancel") { _, _ -> if (!selectMode) selected.clear() }
+                .show()
+            return
+        }
+        val cnt = selected.size
+        AlertDialog.Builder(this)
+            .setTitle("Permanent Shred Delete?")
+            .setMessage("$cnt file(s) ko 3-Pass (0x00 / 0xFF / Random) se overwrite karke hamesha ke liye mita diya jayega. Kisi bhi recovery software se wapas nahi aayegi.")
+            .setPositiveButton("Shred Now") { _, _ -> doHardShred() }
             .setNegativeButton("Cancel") { _, _ -> if (!selectMode) selected.clear() }
             .show()
+    }
+
+    private fun shredSingleFile(f: java.io.File, onStatus: (String) -> Unit): Boolean {
+        if (!f.exists() || !f.isFile) return false
+        val sr = java.security.SecureRandom()
+        val buf = ByteArray(256 * 1024)
+        try {
+            java.io.RandomAccessFile(f, "rw").use { raf ->
+                val total = raf.length()
+                if (total > 0L) {
+                    for (pass in 1..3) {
+                        raf.seek(0L)
+                        var written = 0L
+                        var chunks = 0
+                        if (pass == 1) buf.fill(0)
+                        else if (pass == 2) buf.fill(0xFF.toByte())
+                        var lastPct = -1
+                        while (written < total) {
+                            if (pass == 3 && chunks % 4 == 0) sr.nextBytes(buf)
+                            val n = minOf(buf.size.toLong(), total - written).toInt()
+                            raf.write(buf, 0, n)
+                            written += n
+                            chunks++
+                            val pct = ((written * 100L) / total).toInt()
+                            if (pct != lastPct && pct % 10 == 0) {
+                                lastPct = pct
+                                onStatus("Pass $pass/3 ($pct%)")
+                            }
+                        }
+                        raf.fd.sync()
+                    }
+                    raf.setLength(0L)
+                    raf.fd.sync()
+                }
+            }
+            val parent = f.parentFile
+            val randName = ".shred_" + java.lang.Long.toHexString(sr.nextLong()) + ".tmp"
+            val renamed = if (parent != null) java.io.File(parent, randName) else null
+            return if (renamed != null && f.renameTo(renamed)) {
+                renamed.delete()
+            } else {
+                f.delete()
+            }
+        } catch (_: Exception) {
+            return false
+        }
+    }
+
+    private fun shredThumbCache(key: String) {
+        try {
+            val digest = java.security.MessageDigest.getInstance("MD5").digest(key.toByteArray())
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            for (dirName in arrayOf("thumbs_v5", "thumbs_v4")) {
+                val tf = java.io.File(java.io.File(cacheDir, dirName), "$hex.jpg")
+                if (tf.exists()) shredSingleFile(tf) {}
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun doHardShred() {
+        val uris = selected.map { Uri.parse(it) }
+        if (uris.isEmpty()) return
+        if (Engine.active && Engine.items.isNotEmpty() && selected.contains(Engine.cur().toString())) {
+            Engine.stopAll(this)
+        }
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.HORIZONTAL
+        box.gravity = Gravity.CENTER_VERTICAL
+        box.setPadding(dp(20), dp(18), dp(20), dp(18))
+        val pb = android.widget.ProgressBar(this)
+        val msgTv = TextView(this)
+        msgTv.text = "Shredding 1/${uris.size}..."
+        msgTv.textSize = 14f
+        val mlp = LinearLayout.LayoutParams(0, WC, 1f)
+        mlp.marginStart = dp(14)
+        box.addView(pb)
+        box.addView(msgTv, mlp)
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Permanent Shredding...")
+            .setView(box)
+            .setCancelable(false)
+            .show()
+
+        Thread {
+            var shredded = 0
+            val fallback = ArrayList<Uri>()
+            for ((idx, u) in uris.withIndex()) {
+                val label = "File ${idx + 1}/${uris.size}"
+                ui.post { msgTv.text = "$label • Starting..." }
+                var path: String? = if (u.scheme == "file") u.path else null
+                if (path.isNullOrBlank()) {
+                    try {
+                        contentResolver.query(u, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) path = c.getString(0)
+                        }
+                    } catch (_: Exception) {}
+                }
+                var ok = false
+                if (!path.isNullOrBlank()) {
+                    val f = java.io.File(path!!)
+                    ok = shredSingleFile(f) { st -> ui.post { msgTv.text = "$label • $st" } }
+                    if (ok) {
+                        try { contentResolver.delete(u, null, null) } catch (_: Exception) {}
+                        try { android.media.MediaScannerConnection.scanFile(this, arrayOf(path), null, null) } catch (_: Exception) {}
+                    }
+                }
+                if (ok) {
+                    shredded++
+                    cache.remove(u.toString())
+                    shredThumbCache(u.toString())
+                } else {
+                    fallback.add(u)
+                }
+            }
+            ui.post {
+                try { dlg.dismiss() } catch (_: Exception) {}
+                if (fallback.isEmpty()) {
+                    selected.clear()
+                    selectMode = false
+                    dirty = true
+                    toast("Permanently shredded $shredded file(s)")
+                    showHome()
+                } else {
+                    selected.clear()
+                    selected.addAll(fallback.map { it.toString() })
+                    if (shredded > 0) toast("Shredded $shredded, ${fallback.size} need system delete")
+                    doDelete()
+                }
+            }
+        }.start()
     }
 
     private val pendingDeleteUris = ArrayDeque<Uri>()
