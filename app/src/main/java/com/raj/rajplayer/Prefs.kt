@@ -231,4 +231,7 @@ object Prefs {
 
     fun showMiniBar(c: Context): Boolean = p(c).getBoolean("show_mini_bar", true)
     fun setShowMiniBar(c: Context, v: Boolean) { p(c).edit().putBoolean("show_mini_bar", v).apply() }
+
+    fun doubleTapSeekSec(c: Context): Int = p(c).getInt("double_tap_seek_sec", 30).coerceIn(1, 300)
+    fun setDoubleTapSeekSec(c: Context, v: Int) { p(c).edit().putInt("double_tap_seek_sec", v.coerceIn(1, 300)).apply() }
 }

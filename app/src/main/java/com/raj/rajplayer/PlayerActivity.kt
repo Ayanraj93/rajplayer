@@ -831,7 +831,6 @@ open class PlayerActivity : Activity() {
             val playing = Engine.isPlaying()
             lastPlayingState = playing
             if (fromDoubleTap && wasHidden) {
-                showMsg(if (playing) "Playing" else "Paused")
                 hideControls()
             } else {
                 applyPlaybackUi(playing)
@@ -1178,7 +1177,7 @@ open class PlayerActivity : Activity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Engine.mp != null && Engine.isPlaying() && !locked && !Engine.bgAudio) enterPip()
+        if (Engine.mp != null && Engine.isPlaying() && !locked && !Engine.bgAudio && !audioMode && !Prefs.audioModeSession(this) && !Prefs.videoBgPlay(this)) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -1309,7 +1308,7 @@ open class PlayerActivity : Activity() {
                     return true
                 }
                 val w = touchView.width
-                val sMs = (Prefs.seekSec(this@PlayerActivity) * 1000L) * 3L
+                val sMs = Prefs.doubleTapSeekSec(this@PlayerActivity) * 1000L
                 if (e.x < w / 3f) {
                     seekBy(-sMs)
                 } else if (e.x > w * 2f / 3f) {

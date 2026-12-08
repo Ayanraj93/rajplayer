@@ -2035,6 +2035,36 @@ class MainActivity : Activity() {
     }
 
     // ================= Settings =================
+    private fun doubleTapSeekDialog() {
+        val cur = Prefs.doubleTapSeekSec(this)
+        val et = EditText(this)
+        et.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        et.hint = "Seconds (e.g. 5, 10, 15, 30)"
+        et.setSingleLine(true)
+        et.setText(cur.toString())
+        et.setSelection(et.text.length)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(12), dp(20), dp(4))
+        box.addView(et)
+        AlertDialog.Builder(this)
+            .setTitle("Double-Tap Seek (Left / Right)")
+            .setMessage("Enter custom seek seconds (1 - 300s):")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val sec = et.text.toString().trim().toIntOrNull()
+                if (sec == null || sec !in 1..300) {
+                    toast("Enter a number between 1 and 300")
+                } else {
+                    Prefs.setDoubleTapSeekSec(this, sec)
+                    toast("Double-tap seek set to ${sec}s")
+                    refreshSettings()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun refreshSettings() {
         settingsY = settingsSv?.scrollY ?: 0
         showSettings()
@@ -2161,6 +2191,7 @@ class MainActivity : Activity() {
 
         // ---- animation ----
         root.addView(label("Animation", 16f, tc))
+        root.addView(button("Double-Tap Seek (Left/Right): " + Prefs.doubleTapSeekSec(this) + "s", ac) { doubleTapSeekDialog() })
         toggle(root, "Atomic Animation (app)", Prefs.atomicOn(this), ac) { Prefs.setAtomicOn(this, !Prefs.atomicOn(this)) }
         toggle(root, "Video Margin Animation", Prefs.videoMarginAnim(this), ac) { Prefs.setVideoMarginAnim(this, !Prefs.videoMarginAnim(this)) }
         toggle(root, "RGB Border", Prefs.rgbBorder(this), ac) { Prefs.setRgbBorder(this, !Prefs.rgbBorder(this)) }
