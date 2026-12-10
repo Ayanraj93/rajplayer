@@ -418,8 +418,9 @@ open class PlayerActivity : Activity() {
         hideBars()
     }
 
-    private fun showMsg(s: String) {
+    private fun showMsg(s: String, color: Int = Color.WHITE) {
         msgTv.text = s
+        msgTv.setTextColor(color)
         msgTv.visibility = View.VISIBLE
         ui.removeCallbacks(hideMsg)
         ui.postDelayed(hideMsg, 900)
@@ -1258,6 +1259,30 @@ open class PlayerActivity : Activity() {
     }
 
     // ================= touch: gestures + isolated zoom =================
+    private var edgeSwipeIgnored = false
+    private var touchStartBright = -2f
+    private var touchStartVol = -1
+
+    private fun revertAccidentalGesture() {
+        if (gMode == 1 && touchStartBright >= -1f) {
+            val lp = window.attributes
+            lp.screenBrightness = touchStartBright
+            window.attributes = lp
+        } else if (gMode == 2 && touchStartVol >= 0) {
+            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, touchStartVol, 0)
+        }
+        gMode = 0
+        ui.removeCallbacks(hideMsg)
+        msgTv.visibility = View.GONE
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && gMode != 0) {
+            revertAccidentalGesture()
+        }
+    }
+
     private fun endGesture() {
         if (gMode == 3) seekTo(seekTarget)
         gMode = 0
@@ -1323,7 +1348,7 @@ open class PlayerActivity : Activity() {
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-                if (locked || e1 == null || zooming) return false
+                if (locked || e1 == null || zooming || edgeSwipeIgnored || !hasWindowFocus()) return false
                 if (zoom > 1.02f) {
                     tx -= dx
                     ty -= dy
@@ -1350,7 +1375,7 @@ open class PlayerActivity : Activity() {
                 if (gMode == 3) {
                     val len = Math.max(0L, mp.getLength())
                     seekTarget = (seekTarget - (dx * 100f).toLong()).coerceIn(0L, len)
-                    showMsg(fmt(seekTarget) + " / " + fmt(len))
+                    showMsg(fmt(seekTarget) + " / " + fmt(len), 0xFFFF4081.toInt())
                 } else if (gMode == 1) {
                     brightCur = (brightCur + dy / hgt * 1.5f).coerceIn(0.02f, 1f)
                     val lp = window.attributes
@@ -1369,7 +1394,23 @@ open class PlayerActivity : Activity() {
 
         touchView.setOnTouchListener { _, ev ->
             val act = ev.actionMasked
-            if (act == MotionEvent.ACTION_DOWN) zooming = false
+            if (act == MotionEvent.ACTION_DOWN) {
+                zooming = false
+                touchStartBright = window.attributes.screenBrightness
+                touchStartVol = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val edgeTop = dp(76).toFloat()
+                val edgeBot = (touchView.height - dp(48)).toFloat()
+                edgeSwipeIgnored = ev.y <= edgeTop || (touchView.height > 0 && ev.y >= edgeBot)
+                if (edgeSwipeIgnored) gMode = 0
+            }
+            if (edgeSwipeIgnored) {
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) edgeSwipeIgnored = false
+                return@setOnTouchListener false
+            }
+            if (act == MotionEvent.ACTION_CANCEL) {
+                revertAccidentalGesture()
+                return@setOnTouchListener false
+            }
             if (!zooming && ev.pointerCount > 1) {
                 zooming = true
                 gMode = 0
@@ -1489,12 +1530,12 @@ open class PlayerActivity : Activity() {
         root.addView(touchView, FrameLayout.LayoutParams(MP, MP))
 
         msgTv = TextView(this)
-        msgTv.textSize = 18f
-        msgTv.setTextColor(Color.WHITE)
-        val msgBg = GradientDrawable()
-        msgBg.setColor(0xCC000000.toInt())
-        msgBg.cornerRadius = dp(8).toFloat()
-        msgTv.background = msgBg
+        msgTv.textSize = 21f
+        msgTv.setTypeface(null, android.graphics.Typeface.BOLD)
+        msgTv.setTextColor(0xFFFF4081.toInt())
+        msgTv.background = null
+        msgTv.elevation = 0f
+        msgTv.setShadowLayer(0f, 0f, 0f, 0)
         msgTv.setPadding(dp(20), dp(10), dp(20), dp(10))
         msgTv.visibility = View.GONE
         root.addView(msgTv, FrameLayout.LayoutParams(WC, WC, Gravity.CENTER))

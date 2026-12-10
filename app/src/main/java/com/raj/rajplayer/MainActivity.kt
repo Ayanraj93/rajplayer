@@ -78,6 +78,7 @@ class MainActivity : Activity() {
     @Volatile private var videos: List<V> = emptyList()
     @Volatile private var audios: List<V> = emptyList()
     @Volatile private var loading = false
+    @Volatile private var initialLoadDone = false
     private var shown: List<V> = emptyList()
     private var inSettings = false
     private var asked = false
@@ -105,7 +106,7 @@ class MainActivity : Activity() {
     }
 
     private val ui = Handler(Looper.getMainLooper())
-    private val cache = LruCache<String, Bitmap>(420)
+    private val cache = LruCache<String, Bitmap>(640)
     private fun makeLifoPool(threads: Int): java.util.concurrent.ThreadPoolExecutor {
         val q = object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable): Boolean = offerFirst(e)
@@ -114,7 +115,7 @@ class MainActivity : Activity() {
         }
         return java.util.concurrent.ThreadPoolExecutor(threads, threads, 0L, java.util.concurrent.TimeUnit.MILLISECONDS, q)
     }
-    private val pool = makeLifoPool(4)
+    private val pool = makeLifoPool(6)
     private val av1ThumbPool = makeLifoPool(1)
     private val prewarmPool = Executors.newSingleThreadExecutor()
     private val prewarmGen = java.util.concurrent.atomic.AtomicInteger(0)
@@ -152,6 +153,7 @@ class MainActivity : Activity() {
         if (!AppSecurity.verify(this)) { finishAffinity(); android.os.Process.killProcess(android.os.Process.myPid()); return }
         frame = FrameLayout(this)
         setContentView(frame)
+        loadDiskMediaCache()
         AdManager.init(this)
         frame.post { AdManager.attachBanner(this, frame) }
         Engine.bgAudio = Prefs.bgAudio(this)
@@ -544,7 +546,7 @@ class MainActivity : Activity() {
     }
 
     // ================= media load (background thread) =================
-    private fun queryMedia(video: Boolean): List<V> {
+    private fun queryMedia(video: Boolean, deepScan: Boolean = true): List<V> {
         val base = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val proj = if (video) arrayOf(
             MediaStore.MediaColumns._ID,
@@ -604,7 +606,13 @@ class MainActivity : Activity() {
                     .thenBy { it.dur }
                     .thenBy { it.date }
             ) ?: copies.first() }
-        if (video) {
+        if (video && deepScan) return appendDeepVideos(unique)
+        return sortList(unique)
+    }
+
+    private fun appendDeepVideos(baseList: List<V>): List<V> {
+        val out = ArrayList(baseList)
+        run {
             val vidExts = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "m2ts", "3gp", "wmv", "mpg", "mpeg", "ogv", "vob", "f4v")
             val seenKey = HashSet<String>()
             for (v in out) seenKey.add((v.folder.trim('/') + "/" + v.name).lowercase(java.util.Locale.ROOT))
@@ -693,7 +701,7 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {}
             }
         }
-        return sortList(unique)
+        return sortList(out)
     }
 
     private fun sortList(l: List<V>): List<V> {
@@ -707,6 +715,112 @@ class MainActivity : Activity() {
         return if (asc) sorted else sorted.reversed()
     }
 
+    private fun mediaCacheFile(): java.io.File = java.io.File(cacheDir, "media_list_cache_v1.bin")
+
+    private fun readDiskThumbFast(key: String): Bitmap? {
+        return try {
+            val digest = java.security.MessageDigest.getInstance("MD5").digest(key.toByteArray())
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            val f = java.io.File(java.io.File(cacheDir, "thumbs_v5"), "$hex.jpg")
+            if (f.exists() && f.length() > 0L) android.graphics.BitmapFactory.decodeFile(f.absolutePath) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun warmupVisibleDiskThumbs(list: List<V>) {
+        for (v in list) {
+            val key = v.uri.toString()
+            if (cache.get(key) != null) continue
+            pool.execute {
+                if (cache.get(key) != null) return@execute
+                val bmp = readDiskThumbFast(key)
+                if (bmp != null) publishThumb(key, bmp)
+            }
+        }
+    }
+
+    private fun saveDiskMediaCache(vids: List<V>, auds: List<V>) {
+        try {
+            val target = mediaCacheFile()
+            val tmp = java.io.File(cacheDir, "media_list_cache_v1.tmp")
+            java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp))).use { out ->
+                out.writeInt(0x4C504D31)
+                out.writeInt(vids.size)
+                for (v in vids) {
+                    out.writeUTF(v.name)
+                    out.writeUTF(v.uri.toString())
+                    out.writeLong(v.dur)
+                    out.writeLong(v.size)
+                    out.writeUTF(v.folder)
+                    out.writeLong(v.date)
+                    out.writeInt(v.w)
+                    out.writeInt(v.h)
+                }
+                out.writeInt(auds.size)
+                for (a in auds) {
+                    out.writeUTF(a.name)
+                    out.writeUTF(a.uri.toString())
+                    out.writeLong(a.dur)
+                    out.writeLong(a.size)
+                    out.writeUTF(a.folder)
+                    out.writeLong(a.date)
+                    out.writeInt(a.w)
+                    out.writeInt(a.h)
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun loadDiskMediaCache() {
+        if (!hasPerm()) return
+        try {
+            val f = mediaCacheFile()
+            if (!f.exists() || f.length() < 12L) return
+            java.io.DataInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f))).use { inp ->
+                if (inp.readInt() != 0x4C504D31) return
+                val vCount = inp.readInt().coerceIn(0, 50000)
+                val vList = ArrayList<V>(vCount)
+                for (i in 0 until vCount) {
+                    vList.add(V(
+                        inp.readUTF(),
+                        Uri.parse(inp.readUTF()),
+                        inp.readLong(),
+                        inp.readLong(),
+                        inp.readUTF(),
+                        inp.readLong(),
+                        inp.readInt(),
+                        inp.readInt()
+                    ))
+                }
+                val aCount = inp.readInt().coerceIn(0, 50000)
+                val aList = ArrayList<V>(aCount)
+                for (i in 0 until aCount) {
+                    aList.add(V(
+                        inp.readUTF(),
+                        Uri.parse(inp.readUTF()),
+                        inp.readLong(),
+                        inp.readLong(),
+                        inp.readUTF(),
+                        inp.readLong(),
+                        inp.readInt(),
+                        inp.readInt()
+                    ))
+                }
+                videos = sortList(vList)
+                audios = sortList(aList)
+                if (videos.isNotEmpty() || audios.isNotEmpty()) {
+                    initialLoadDone = true
+                    warmupVisibleDiskThumbs(videos.take(16))
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun reloadMedia() {
         if (!hasPerm()) {
             swipeRefresh?.isRefreshing = false
@@ -714,17 +828,40 @@ class MainActivity : Activity() {
         }
         if (!mediaLoadRunning.compareAndSet(false, true)) return
         loading = true
-        swipeRefresh?.isRefreshing = true
+        val hadVideos = videos.isNotEmpty()
+        val hadAudios = audios.isNotEmpty()
         loader.execute {
             var error: Exception? = null
+            var changed = false
             try {
-                // Read both collections off the UI thread. Publish only after both queries finish,
-                // so a temporary provider error never replaces a populated list with an empty one.
-                val freshVideos = queryMedia(true)
-                val freshAudios = queryMedia(false)
-                videos = freshVideos
-                audios = freshAudios
-                prewarmAllThumbnails(freshVideos)
+                val fastVideos = queryMedia(true, deepScan = false)
+                val fastAudios = queryMedia(false, deepScan = false)
+                if (!hadVideos || !hadAudios) {
+                    val vNow = if (!hadVideos) fastVideos else videos
+                    val aNow = if (!hadAudios) fastAudios else audios
+                    if (vNow != videos || aNow != audios) {
+                        videos = vNow
+                        audios = aNow
+                        changed = true
+                        initialLoadDone = true
+                        saveDiskMediaCache(vNow, aNow)
+                        warmupVisibleDiskThumbs(vNow.take(16))
+                        runOnUiThread {
+                            if (!isFinishing && !inSettings && ::listHolder.isInitialized) {
+                                renderList()
+                            }
+                        }
+                    }
+                }
+                val fullVideos = appendDeepVideos(fastVideos)
+                if (fullVideos != videos || fastAudios != audios) {
+                    videos = fullVideos
+                    audios = fastAudios
+                    changed = true
+                    saveDiskMediaCache(fullVideos, fastAudios)
+                }
+                initialLoadDone = true
+                prewarmAllThumbnails(fullVideos)
             } catch (e: Exception) {
                 error = e
             } finally {
@@ -734,7 +871,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 swipeRefresh?.isRefreshing = false
                 if (!isFinishing && !inSettings && ::listHolder.isInitialized) {
-                    renderList()
+                    if (changed || (videos.isEmpty() && audios.isEmpty())) {
+                        renderList()
+                    }
                     if (error != null) toast("Media list refresh failed. Please check permission and try again.")
                 }
             }
@@ -1496,8 +1635,9 @@ class MainActivity : Activity() {
                         try {
                             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                             val aud = isAudio(u)
-                            val dur = videos.firstOrNull { it.uri == u }?.dur ?: 0L
-                            val b: Bitmap? = try {
+                            val diskBmp = readDiskThumbFast(key)
+                            val dur = if (diskBmp == null) (videos.firstOrNull { it.uri == u }?.dur ?: 0L) else 0L
+                            val b: Bitmap? = diskBmp ?: try {
                                 Media3ThumbExtractor.extractFast(this@MainActivity, u, aud, dur)
                             } catch (_: Exception) {
                                 null
@@ -1904,7 +2044,7 @@ class MainActivity : Activity() {
 
         if (items.isEmpty()) {
             val emptyMsg = when {
-                loading -> "Loading..."
+                loading || !initialLoadDone -> ""
                 tab == 2 && q.isNotEmpty() -> "No matching items in Playlist."
                 tab == 2 -> "Playlist is empty. Long-press an item and choose Add to Playlist."
                 tab == 1 && q.isNotEmpty() -> "No matching music found."
