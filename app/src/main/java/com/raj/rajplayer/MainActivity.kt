@@ -49,6 +49,8 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+private val GLOBAL_THUMB_CACHE = LruCache<String, Bitmap>(640)
+
 class MainActivity : Activity() {
 
     data class V(val name: String, val uri: Uri, val dur: Long, val size: Long, val folder: String, val date: Long, val w: Int, val h: Int)
@@ -106,7 +108,7 @@ class MainActivity : Activity() {
     }
 
     private val ui = Handler(Looper.getMainLooper())
-    private val cache = LruCache<String, Bitmap>(640)
+    private val cache get() = GLOBAL_THUMB_CACHE
     private fun makeLifoPool(threads: Int): java.util.concurrent.ThreadPoolExecutor {
         val q = object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable): Boolean = offerFirst(e)
@@ -115,9 +117,10 @@ class MainActivity : Activity() {
         }
         return java.util.concurrent.ThreadPoolExecutor(threads, threads, 0L, java.util.concurrent.TimeUnit.MILLISECONDS, q)
     }
-    private val pool = makeLifoPool(6)
-    private val av1ThumbPool = makeLifoPool(1)
-    private val prewarmPool = Executors.newSingleThreadExecutor()
+    private val cpuCores = Runtime.getRuntime().availableProcessors().coerceIn(4, 8)
+    private val pool = makeLifoPool(cpuCores)
+    private val av1ThumbPool = makeLifoPool(2)
+    private val prewarmPool = Executors.newFixedThreadPool((cpuCores / 2).coerceIn(3, 4))
     private val prewarmGen = java.util.concurrent.atomic.AtomicInteger(0)
     private val fastInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
     private val av1InFlight = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -722,17 +725,49 @@ class MainActivity : Activity() {
             val digest = java.security.MessageDigest.getInstance("MD5").digest(key.toByteArray())
             val hex = digest.joinToString("") { "%02x".format(it) }
             val f = java.io.File(java.io.File(cacheDir, "thumbs_v5"), "$hex.jpg")
-            if (f.exists() && f.length() > 0L) android.graphics.BitmapFactory.decodeFile(f.absolutePath) else null
+            if (!f.exists() || f.length() <= 0L) return null
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath, opts)
+            bmp?.prepareToDraw()
+            bmp
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun warmupVisibleDiskThumbs(list: List<V>) {
-        for (v in list) {
+    private fun warmupVisibleDiskThumbs(list: List<V>, awaitMs: Long = 0L) {
+        if (list.isEmpty()) return
+        val firstBatch = if (awaitMs > 0L) list.take(12) else emptyList()
+        val restBatch = if (awaitMs > 0L) list.drop(12) else list
+        if (firstBatch.isNotEmpty()) {
+            val latch = java.util.concurrent.CountDownLatch(firstBatch.size)
+            for (v in firstBatch) {
+                val key = v.uri.toString()
+                if (cache.get(key) != null) {
+                    latch.countDown()
+                    continue
+                }
+                pool.execute {
+                    try {
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                        if (cache.get(key) == null) {
+                            val bmp = readDiskThumbFast(key)
+                            if (bmp != null) cache.put(key, bmp)
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            try { latch.await(awaitMs, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+        }
+        for (v in restBatch.asReversed()) {
             val key = v.uri.toString()
             if (cache.get(key) != null) continue
             pool.execute {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
                 if (cache.get(key) != null) return@execute
                 val bmp = readDiskThumbFast(key)
                 if (bmp != null) publishThumb(key, bmp)
@@ -815,7 +850,8 @@ class MainActivity : Activity() {
                 audios = sortList(aList)
                 if (videos.isNotEmpty() || audios.isNotEmpty()) {
                     initialLoadDone = true
-                    warmupVisibleDiskThumbs(videos.take(16))
+                    warmupVisibleDiskThumbs(videos.take(96), awaitMs = 120L)
+                    warmupVisibleDiskThumbs(audios.take(24))
                 }
             }
         } catch (_: Exception) {}
@@ -1622,49 +1658,51 @@ class MainActivity : Activity() {
             holder.check.setTextColor(ac)
             holder.check.text = if (u != null && selected.contains(u.toString())) "\u2611" else "\u2610"
 
-            holder.thumb.setImageBitmap(null)
             if (u != null) {
                 val key = u.toString()
                 holder.thumb.tag = key
                 boundThumbs[holder.thumb] = key
-                val cached = cache.get(key)
+                val cached = cache.get(key) ?: readDiskThumbFast(key)?.also { cache.put(key, it) }
                 if (cached != null) {
                     holder.thumb.setImageBitmap(cached)
-                } else if (fastInFlight.add(key)) {
-                    pool.execute {
-                        try {
-                            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                            val aud = isAudio(u)
-                            val diskBmp = readDiskThumbFast(key)
-                            val dur = if (diskBmp == null) (videos.firstOrNull { it.uri == u }?.dur ?: 0L) else 0L
-                            val b: Bitmap? = diskBmp ?: try {
-                                Media3ThumbExtractor.extractFast(this@MainActivity, u, aud, dur)
-                            } catch (_: Exception) {
-                                null
-                            }
-                            if (b != null) {
-                                publishThumb(key, b)
-                            } else if (!aud && av1InFlight.add(key)) {
-                                av1ThumbPool.execute {
-                                    try {
-                                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                                        val b2 = try {
-                                            Media3ThumbExtractor.extractAv1Fallback(this@MainActivity, u, dur)
-                                        } catch (_: Exception) {
-                                            null
+                } else {
+                    holder.thumb.setImageBitmap(null)
+                    if (fastInFlight.add(key)) {
+                        pool.execute {
+                            try {
+                                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                                val aud = isAudio(u)
+                                val dur = videos.firstOrNull { it.uri == u }?.dur ?: 0L
+                                val b: Bitmap? = try {
+                                    Media3ThumbExtractor.extractFast(this@MainActivity, u, aud, dur)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (b != null) {
+                                    publishThumb(key, b)
+                                } else if (!aud && av1InFlight.add(key)) {
+                                    av1ThumbPool.execute {
+                                        try {
+                                            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                                            val b2 = try {
+                                                Media3ThumbExtractor.extractAv1Fallback(this@MainActivity, u, dur)
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                            if (b2 != null) publishThumb(key, b2)
+                                        } finally {
+                                            av1InFlight.remove(key)
                                         }
-                                        if (b2 != null) publishThumb(key, b2)
-                                    } finally {
-                                        av1InFlight.remove(key)
                                     }
                                 }
+                            } finally {
+                                fastInFlight.remove(key)
                             }
-                        } finally {
-                            fastInFlight.remove(key)
                         }
                     }
                 }
             } else {
+                holder.thumb.setImageBitmap(null)
                 holder.thumb.tag = null
                 boundThumbs.remove(holder.thumb)
             }
@@ -1679,6 +1717,7 @@ class MainActivity : Activity() {
     }
 
     private fun publishThumb(key: String, bmp: Bitmap) {
+        try { bmp.prepareToDraw() } catch (_: Exception) {}
         cache.put(key, bmp)
         runOnUiThread {
             for ((iv, tKey) in boundThumbs.entries.toList()) {
@@ -1692,25 +1731,59 @@ class MainActivity : Activity() {
     private fun prewarmAllThumbnails(list: List<V>) {
         val gen = prewarmGen.incrementAndGet()
         val snapshot = list.toList()
-        prewarmPool.execute {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST)
-            for (v in snapshot) {
+        val burstCount = Math.min(24, snapshot.size)
+        for (idx in 0 until burstCount) {
+            val v = snapshot[idx]
+            prewarmPool.execute {
                 if (prewarmGen.get() != gen || isDestroyed || isFinishing) return@execute
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
                 val key = v.uri.toString()
-                if (cache.get(key) != null || Media3ThumbExtractor.hasDiskCache(this@MainActivity, key)) continue
+                if (cache.get(key) != null) return@execute
+                val disk = readDiskThumbFast(key)
+                if (disk != null) {
+                    publishThumb(key, disk)
+                    return@execute
+                }
                 try {
                     val fast = Media3ThumbExtractor.extractFast(this@MainActivity, v.uri, false, v.dur)
                     if (fast != null) {
                         publishThumb(key, fast)
-                    } else {
-                        while (av1InFlight.isNotEmpty() && prewarmGen.get() == gen && !isDestroyed) {
-                            try { Thread.sleep(150L) } catch (_: Exception) { break }
+                    } else if (av1InFlight.add(key)) {
+                        av1ThumbPool.execute {
+                            try {
+                                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
+                                val deep = Media3ThumbExtractor.extractAv1Fallback(this@MainActivity, v.uri, v.dur)
+                                if (deep != null) publishThumb(key, deep)
+                            } catch (_: Exception) {
+                            } finally {
+                                av1InFlight.remove(key)
+                            }
                         }
-                        if (prewarmGen.get() != gen || isDestroyed || isFinishing) return@execute
-                        val deep = Media3ThumbExtractor.extractAv1Fallback(this@MainActivity, v.uri, v.dur)
-                        if (deep != null) publishThumb(key, deep)
                     }
-                } catch (_: Exception) {
+                } catch (_: Exception) {}
+            }
+        }
+        if (snapshot.size > burstCount) {
+            prewarmPool.execute {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                for (i in burstCount until snapshot.size) {
+                    if (prewarmGen.get() != gen || isDestroyed || isFinishing) return@execute
+                    val v = snapshot[i]
+                    val key = v.uri.toString()
+                    if (cache.get(key) != null || Media3ThumbExtractor.hasDiskCache(this@MainActivity, key)) continue
+                    try {
+                        val fast = Media3ThumbExtractor.extractFast(this@MainActivity, v.uri, false, v.dur)
+                        if (fast != null) {
+                            publishThumb(key, fast)
+                        } else {
+                            while (av1InFlight.isNotEmpty() && prewarmGen.get() == gen && !isDestroyed) {
+                                try { Thread.sleep(100L) } catch (_: Exception) { break }
+                            }
+                            if (prewarmGen.get() != gen || isDestroyed || isFinishing) return@execute
+                            val deep = Media3ThumbExtractor.extractAv1Fallback(this@MainActivity, v.uri, v.dur)
+                            if (deep != null) publishThumb(key, deep)
+                        }
+                    } catch (_: Exception) {}
                 }
             }
         }
