@@ -400,6 +400,7 @@ open class PlayerActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && gMode != 0) revertAccidentalGesture()
         if (hasFocus) {
             if (systemBarsVisible) showBars() else hideBars()
         }
@@ -1274,13 +1275,6 @@ open class PlayerActivity : Activity() {
         gMode = 0
         ui.removeCallbacks(hideMsg)
         msgTv.visibility = View.GONE
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus && gMode != 0) {
-            revertAccidentalGesture()
-        }
     }
 
     private fun endGesture() {
