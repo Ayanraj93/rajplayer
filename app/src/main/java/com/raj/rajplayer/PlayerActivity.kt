@@ -824,13 +824,16 @@ open class PlayerActivity : Activity() {
     }
 
     private fun togglePlay(fromDoubleTap: Boolean = false) {
-        val wasHidden = !controlsVisible()
-        keepControlsHiddenOnPause = fromDoubleTap && wasHidden
+        if (fromDoubleTap) {
+            keepControlsHiddenOnPause = true
+            hideControls()
+        }
         Engine.toggle(this)
         ui.post {
             val playing = Engine.isPlaying()
             lastPlayingState = playing
-            if (fromDoubleTap && wasHidden) {
+            if (fromDoubleTap) {
+                keepControlsHiddenOnPause = true
                 hideControls()
             } else {
                 applyPlaybackUi(playing)
