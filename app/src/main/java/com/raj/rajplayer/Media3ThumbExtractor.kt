@@ -97,10 +97,10 @@ object Media3ThumbExtractor {
                 val y = (h * iy) / (steps + 1)
                 val p = sw.getPixel(x, y)
                 val lum = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3
-                if (lum > 18) brightCount++
+                if (lum > 10) brightCount++
             }
         }
-        return brightCount <= 2
+        return brightCount <= 1
     }
 
     private fun downscale(raw: Bitmap): Bitmap {
@@ -118,7 +118,9 @@ object Media3ThumbExtractor {
     private fun readDisk(ctx: Context, key: String): Bitmap? {
         return try {
             val f = cacheFile(ctx, key)
-            if (f.exists() && f.length() > 250L) BitmapFactory.decodeFile(f.absolutePath) else null
+            if (!f.exists() || f.length() <= 250L) return null
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+            BitmapFactory.decodeFile(f.absolutePath, opts)?.also { try { it.prepareToDraw() } catch (_: Exception) {} }
         } catch (_: Exception) { null }
     }
 
@@ -173,15 +175,19 @@ object Media3ThumbExtractor {
         val key = uri.toString()
         readDisk(ctx, key)?.let { return it }
 
-        // Stage 0: Original embedded cover/poster thumbnail first (fast metadata read, no decode)
-        extractEmbeddedCover(ctx, uri)?.let { cover ->
-            writeDisk(ctx, key, cover)
-            return cover
+        // Audio: embedded album art first
+        if (isAudio) {
+            extractEmbeddedCover(ctx, uri)?.let { cover ->
+                writeDisk(ctx, key, cover)
+                try { cover.prepareToDraw() } catch (_: Exception) {}
+                return cover
+            }
+            return null
         }
 
         var darkBackup: Bitmap? = null
 
-        // Stage 1: System fast thumbnail
+        // Stage 1: Instant Android system thumbnail cache (5-20ms, no double MMR open)
         if (uri.scheme == "content") {
             try {
                 val fast = ctx.contentResolver.loadThumbnail(uri, Size(320, 180), null)
@@ -189,19 +195,21 @@ object Media3ThumbExtractor {
                     val sw = toSoftwareBitmap(fast)
                     if (!isMostlyBlack(sw)) {
                         writeDisk(ctx, key, sw)
+                        try { sw.prepareToDraw() } catch (_: Exception) {}
                         return sw
                     } else {
                         darkBackup = sw
                     }
                 }
             } catch (_: Exception) {}
-        } else if (uri.scheme == "file" && !isAudio && !uri.path.isNullOrBlank() && Build.VERSION.SDK_INT >= 29) {
+        } else if (uri.scheme == "file" && !uri.path.isNullOrBlank() && Build.VERSION.SDK_INT >= 29) {
             try {
                 val fast = ThumbnailUtils.createVideoThumbnail(File(uri.path!!), Size(320, 180), null)
                 if (fast != null && fast.width > 0 && fast.height > 0) {
                     val sw = toSoftwareBitmap(fast)
                     if (!isMostlyBlack(sw)) {
                         writeDisk(ctx, key, sw)
+                        try { sw.prepareToDraw() } catch (_: Exception) {}
                         return sw
                     } else {
                         darkBackup = sw
@@ -210,7 +218,7 @@ object Media3ThumbExtractor {
             } catch (_: Exception) {}
         }
 
-        // Stage 2: MediaMetadataRetriever with path / Uri / FileDescriptor + multi-point seek
+        // Stage 2: Single MediaMetadataRetriever open (embedded poster + max 2 fast sync frames)
         val mmr = MediaMetadataRetriever()
         var opened = false
         try {
@@ -230,25 +238,22 @@ object Media3ThumbExtractor {
             }
 
             if (opened) {
-                if (isAudio) {
-                    val pic = mmr.embeddedPicture
-                    if (pic != null) {
-                        val bmp = BitmapFactory.decodeByteArray(pic, 0, pic.size)
-                        if (bmp != null) {
-                            writeDisk(ctx, key, bmp)
-                            return bmp
-                        }
+                val pic = try { mmr.embeddedPicture } catch (_: Exception) { null }
+                if (pic != null && pic.isNotEmpty()) {
+                    decodeEmbeddedFast(pic)?.let { cover ->
+                        writeDisk(ctx, key, cover)
+                        try { cover.prepareToDraw() } catch (_: Exception) {}
+                        return cover
                     }
-                    return null
                 }
 
                 val metaDur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: durMs
                 val timesUs = if (metaDur > 15_000L) {
-                    longArrayOf((metaDur * 150L), (metaDur * 350L), 3_000_000L, 0L)
+                    longArrayOf(minOf(metaDur * 100L, 12_000_000L), minOf(metaDur * 300L, 45_000_000L))
                 } else if (metaDur > 3_000L) {
-                    longArrayOf((metaDur * 300L), (metaDur * 600L), 1_000_000L, 0L)
+                    longArrayOf(metaDur * 250L, 0L)
                 } else {
-                    longArrayOf(1_000_000L, 0L)
+                    longArrayOf(500_000L, 0L)
                 }
 
                 for (tUs in timesUs) {
@@ -262,6 +267,7 @@ object Media3ThumbExtractor {
                     if (bmp != null && bmp.width > 0 && bmp.height > 0) {
                         if (!isMostlyBlack(bmp)) {
                             writeDisk(ctx, key, bmp)
+                            try { bmp.prepareToDraw() } catch (_: Exception) {}
                             return bmp
                         } else if (darkBackup == null) {
                             darkBackup = bmp
@@ -276,6 +282,7 @@ object Media3ThumbExtractor {
 
         if (darkBackup != null) {
             writeDisk(ctx, key, darkBackup)
+            try { darkBackup.prepareToDraw() } catch (_: Exception) {}
             return darkBackup
         }
         return null
@@ -287,16 +294,11 @@ object Media3ThumbExtractor {
         val app = ctx.applicationContext
         val seekPos = if (durMs > 12_000L) (durMs * 15L) / 100L else if (durMs > 3_000L) durMs / 3L else 0L
 
-        // Pass 1: Media3 HW + dav1d AV1 at seekPos
+        // Pass 1: Media3 HW + dav1d AV1 at seekPos (fast single attempt)
         var bmp = extractViaMedia3(app, uri, seekPos, forceSoftware = false)
-        // Pass 2: Media3 HW + dav1d AV1 at 0ms (for unindexed MKV/MP4)
-        if (bmp == null && seekPos > 0L) {
-            bmp = extractViaMedia3(app, uri, 0L, forceSoftware = false)
-        }
-        // Pass 3: Media3 Software-only decoder + dav1d (for 8K/10-bit exceeding HW limits)
+        // Pass 2: Media3 Software + dav1d at 0ms (for unindexed/10-bit/8K without stalling queue)
         if (bmp == null) {
-            bmp = extractViaMedia3(app, uri, seekPos, forceSoftware = true)
-                ?: if (seekPos > 0L) extractViaMedia3(app, uri, 0L, forceSoftware = true) else null
+            bmp = extractViaMedia3(app, uri, 0L, forceSoftware = true)
         }
 
         if (bmp != null && bmp.width > 0 && bmp.height > 0) {

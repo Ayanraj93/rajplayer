@@ -156,6 +156,7 @@ class MainActivity : Activity() {
         if (!AppSecurity.verify(this)) { finishAffinity(); android.os.Process.killProcess(android.os.Process.myPid()); return }
         frame = FrameLayout(this)
         setContentView(frame)
+        PerfBoost.startLaunchTurbo(this, 5000L)
         loadDiskMediaCache()
         AdManager.init(this)
         frame.post { AdManager.attachBanner(this, frame) }
@@ -177,6 +178,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        PerfBoost.startLaunchTurbo(this, 4500L)
         AdManager.showPendingInterstitial(this)
         if (isFinishing) return
         if (!hasPerm() && (!asked || permissionGrantedAtPause)) {
@@ -751,7 +753,7 @@ class MainActivity : Activity() {
                 }
                 pool.execute {
                     try {
-                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                        PerfBoost.registerWorkerTid(android.os.Process.myTid()); android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
                         if (cache.get(key) == null) {
                             val bmp = readDiskThumbFast(key)
                             if (bmp != null) cache.put(key, bmp)
@@ -767,7 +769,7 @@ class MainActivity : Activity() {
             val key = v.uri.toString()
             if (cache.get(key) != null) continue
             pool.execute {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                PerfBoost.registerWorkerTid(android.os.Process.myTid()); android.os.Process.setThreadPriority(if (PerfBoost.isLaunchTurboActive()) android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY else android.os.Process.THREAD_PRIORITY_DISPLAY)
                 if (cache.get(key) != null) return@execute
                 val bmp = readDiskThumbFast(key)
                 if (bmp != null) publishThumb(key, bmp)
@@ -1623,6 +1625,10 @@ class MainActivity : Activity() {
                 val inf = VideoInfo.cached(u)
                 var s = item.res
                 if (inf != null) {
+                    if (inf.durMs > 0L && (item.badge == "0:00" || item.badge.isEmpty())) {
+                        holder.badge.text = durStr(inf.durMs)
+                        holder.badge.visibility = View.VISIBLE
+                    }
                     if (inf.w > 0 && inf.h > 0) s = VideoInfo.listResLabel(inf.w, inf.h)
                     if (inf.fps > 0f) s += (if (s.isEmpty()) "" else "  \u2022  ") + VideoInfo.fpsLabel(inf.fps) + " fps"
                     if (inf.hdr != "SDR") s += (if (s.isEmpty()) "" else "  \u2022  ") + inf.hdr
@@ -1651,7 +1657,25 @@ class MainActivity : Activity() {
                 holder.info.text = infoText
                 holder.info.setTextColor(Color.parseColor("#AAB4C3"))
                 holder.info.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
-                if (inf == null) VideoInfo.probeAsync(this@MainActivity, u) { ui.post { infoRefresh() } }
+                if (inf == null) VideoInfo.probeAsync(this@MainActivity, u) {
+                    val pInf = VideoInfo.cached(u)
+                    if (pInf != null && pInf.durMs > 0L) {
+                        val curV = videos
+                        val hit = curV.indexOfFirst { it.uri == u && it.dur <= 0L }
+                        if (hit >= 0) {
+                            val updated = ArrayList(curV)
+                            val oldV = updated[hit]
+                            updated[hit] = oldV.copy(
+                                dur = pInf.durMs,
+                                w = if (oldV.w > 0) oldV.w else pInf.w,
+                                h = if (oldV.h > 0) oldV.h else pInf.h
+                            )
+                            videos = updated
+                            loader.execute { saveDiskMediaCache(videos, audios) }
+                        }
+                    }
+                    ui.post { infoRefresh() }
+                }
             }
 
             holder.check.visibility = if (selectMode && !isFolder) View.VISIBLE else View.GONE
@@ -1670,7 +1694,7 @@ class MainActivity : Activity() {
                     if (fastInFlight.add(key)) {
                         pool.execute {
                             try {
-                                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                                PerfBoost.registerWorkerTid(android.os.Process.myTid()); android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
                                 val aud = isAudio(u)
                                 val dur = videos.firstOrNull { it.uri == u }?.dur ?: 0L
                                 val b: Bitmap? = try {
@@ -1683,7 +1707,7 @@ class MainActivity : Activity() {
                                 } else if (!aud && av1InFlight.add(key)) {
                                     av1ThumbPool.execute {
                                         try {
-                                            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                                            PerfBoost.registerWorkerTid(android.os.Process.myTid()); android.os.Process.setThreadPriority(if (PerfBoost.isLaunchTurboActive()) android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY else android.os.Process.THREAD_PRIORITY_DISPLAY)
                                             val b2 = try {
                                                 Media3ThumbExtractor.extractAv1Fallback(this@MainActivity, u, dur)
                                             } catch (_: Exception) {
@@ -1736,7 +1760,7 @@ class MainActivity : Activity() {
             val v = snapshot[idx]
             prewarmPool.execute {
                 if (prewarmGen.get() != gen || isDestroyed || isFinishing) return@execute
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                PerfBoost.registerWorkerTid(android.os.Process.myTid()); android.os.Process.setThreadPriority(if (PerfBoost.isLaunchTurboActive()) android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY else android.os.Process.THREAD_PRIORITY_DISPLAY)
                 val key = v.uri.toString()
                 if (cache.get(key) != null) return@execute
                 val disk = readDiskThumbFast(key)
@@ -1776,7 +1800,7 @@ class MainActivity : Activity() {
                         if (fast != null) {
                             publishThumb(key, fast)
                         } else {
-                            while (av1InFlight.isNotEmpty() && prewarmGen.get() == gen && !isDestroyed) {
+                            while ((fastInFlight.isNotEmpty() || av1InFlight.isNotEmpty()) && prewarmGen.get() == gen && !isDestroyed) {
                                 try { Thread.sleep(100L) } catch (_: Exception) { break }
                             }
                             if (prewarmGen.get() != gen || isDestroyed || isFinishing) return@execute

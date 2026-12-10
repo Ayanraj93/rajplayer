@@ -143,6 +143,83 @@ object PerfBoost {
         applyNow()
     }
 
+    @Volatile private var launchTurboUntilMs: Long = 0L
+    private val launchWorkerTids = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private var launchActRef: WeakReference<Activity>? = null
+    private var launchHintSession: Any? = null
+    private var launchHintTidsKey: String = ""
+
+    fun isLaunchTurboActive(): Boolean = android.os.SystemClock.elapsedRealtime() < launchTurboUntilMs
+
+    fun registerWorkerTid(tid: Int) {
+        if (tid > 0 && isLaunchTurboActive()) {
+            launchWorkerTids.add(tid)
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun closeLaunchHintSession() {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                (launchHintSession as? PerformanceHintManager.Session)?.close()
+            }
+        } catch (_: Throwable) {}
+        launchHintSession = null
+        launchHintTidsKey = ""
+    }
+
+    @SuppressLint("NewApi")
+    private fun sendLaunchHintPulse(appCtx: Context) {
+        if (Build.VERSION.SDK_INT < 31) return
+        try {
+            val phm = appCtx.getSystemService(PerformanceHintManager::class.java) ?: return
+            val all = ArrayList<Int>(8)
+            if (uiTid > 0) all.add(uiTid)
+            for (t in launchWorkerTids) {
+                if (t > 0 && !all.contains(t) && all.size < 8) all.add(t)
+            }
+            if (all.isEmpty()) return
+            val tids = IntArray(all.size) { all[it] }
+            val key = tids.joinToString(",")
+            var sess = launchHintSession as? PerformanceHintManager.Session
+            if (sess == null || launchHintTidsKey != key) {
+                closeLaunchHintSession()
+                sess = phm.createHintSession(tids, 4_000_000L)
+                launchHintSession = sess
+                launchHintTidsKey = key
+            }
+            // Aggressive 3x work-duration ratio pushes SoC CPU & GPU governors to peak clocks
+            sess?.reportActualWorkDuration(12_000_000L)
+        } catch (_: Throwable) {}
+    }
+
+    private val launchTurboPulse = object : Runnable {
+        override fun run() {
+            val act = launchActRef?.get()
+            if (act == null || act.isFinishing || act.isDestroyed || !isLaunchTurboActive()) {
+                closeLaunchHintSession()
+                launchWorkerTids.clear()
+                if (!playbackActive && uiTid > 0) {
+                    setPrioritySafe(uiTid, Process.THREAD_PRIORITY_DEFAULT)
+                }
+                return
+            }
+            setPrioritySafe(uiTid, Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            sendLaunchHintPulse(act.applicationContext)
+            main.postDelayed(this, 200L)
+        }
+    }
+
+    fun startLaunchTurbo(act: Activity, durationMs: Long = 5000L) {
+        uiTid = Process.myTid()
+        launchActRef = WeakReference(act)
+        launchTurboUntilMs = android.os.SystemClock.elapsedRealtime() + durationMs.coerceIn(1000L, 6000L)
+        setPrioritySafe(uiTid, Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        try { applyRefreshRate(act, true) } catch (_: Throwable) {}
+        main.removeCallbacks(launchTurboPulse)
+        main.post(launchTurboPulse)
+    }
+
     @SuppressLint("NewApi")
     fun applySurfaceFrameRate(surface: Surface?) {
         if (surface == null || !surface.isValid || Build.VERSION.SDK_INT < 30) return

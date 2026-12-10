@@ -306,6 +306,45 @@ object Engine {
                         return
                     }
                 }
+                val isIoOrSeekFault =
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    errText.contains("ArrayIndexOutOfBounds", ignoreCase = true) ||
+                    errText.contains("IndexOutOfBounds", ignoreCase = true)
+                if (nowMs - lastIoRecoveryAt > 8000L) ioRecoveryCount = 0
+                if (isIoOrSeekFault && items.isNotEmpty() && ioRecoveryCount < 6) {
+                    val attempt = ioRecoveryCount
+                    ioRecoveryCount++
+                    lastIoRecoveryAt = nowMs
+                    val dur = exo.duration.takeIf { it > 0L } ?: 0L
+                    val basePos = if (nowMs - lastSeekAtMs < 5000L && lastSeekTargetMs >= 0L) {
+                        lastSeekTargetMs
+                    } else {
+                        exo.currentPosition.coerceAtLeast(0L)
+                    }
+                    val offsets = longArrayOf(1500L, 4500L, -3000L, 9000L, -8000L, 0L)
+                    val rawRetry = if (attempt == 5) 0L else (basePos + offsets[attempt]).coerceAtLeast(0L)
+                    val retryPos = if (dur > 2000L) rawRetry.coerceIn(0L, dur - 1000L) else rawRetry
+                    val wasPlaying = exo.playWhenReady || exo.isPlaying
+                    val uri = items[idx]
+                    val seekMode = when (attempt) {
+                        0, 1, 3 -> androidx.media3.exoplayer.SeekParameters.NEXT_SYNC
+                        2, 4 -> androidx.media3.exoplayer.SeekParameters.PREVIOUS_SYNC
+                        else -> androidx.media3.exoplayer.SeekParameters.DEFAULT
+                    }
+                    try {
+                        exo.stop()
+                        exo.setSeekParameters(seekMode)
+                        val retryItem = MediaItem.Builder().setUri(uri).setMediaId(uri.toString()).build()
+                        exo.setMediaItem(retryItem, retryPos)
+                        exo.prepare()
+                        exo.playWhenReady = wasPlaying
+                        if (wasPlaying) exo.play()
+                        notifyChanged()
+                        return
+                    } catch (_: Exception) {}
+                }
                 active = false
                 releaseLocks()
                 val detail = error.cause?.message?.take(120) ?: error.message?.take(120) ?: ""
@@ -460,7 +499,18 @@ object Engine {
         val target = if (idx > 0) idx - 1 else items.lastIndex
         loadAt(ctx, target)
     }
-    fun seekTo(ms: Long) { mp?.setTime(ms); notifyChanged() }
+    @Volatile private var ioRecoveryCount = 0
+    @Volatile private var lastIoRecoveryAt = 0L
+    @Volatile private var lastSeekTargetMs = -1L
+    @Volatile private var lastSeekAtMs = 0L
+
+    fun seekTo(ms: Long) {
+        val safeMs = ms.coerceAtLeast(0L)
+        lastSeekTargetMs = safeMs
+        lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
+        mp?.setTime(safeMs)
+        notifyChanged()
+    }
     fun saveProgress() {
         val p = mp ?: return
         if (!active || items.isEmpty()) return

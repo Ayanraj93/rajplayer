@@ -29,7 +29,7 @@ object VideoInfo {
     private val EMPTY = Info(0, 0, 0f, "", 0L, "", 0, 0, 0L, 0L, "SDR", "", "", 0)
     private val cache = ConcurrentHashMap<String, Info>()
     private val pending = ConcurrentHashMap<String, Boolean>()
-    private val pool = Executors.newSingleThreadExecutor()
+    private val pool = Executors.newFixedThreadPool(3)
 
     fun cached(u: Uri): Info? = cache[u.toString()]
 

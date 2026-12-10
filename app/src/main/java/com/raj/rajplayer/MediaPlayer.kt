@@ -78,10 +78,12 @@ class MediaPlayer(val player: ExoPlayer) {
     }
 
     fun setTime(ms: Long) {
+        val dur = getLength()
+        val safeMs = if (dur > 1000L) ms.coerceIn(0L, dur - 500L) else ms.coerceAtLeast(0L)
         player.setSeekParameters(
             androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
         )
-        player.seekTo(ms.coerceAtLeast(0L))
+        player.seekTo(safeMs)
     }
 
     fun getRate(): Float = player.playbackParameters.speed.coerceIn(0.25f, 5f)
