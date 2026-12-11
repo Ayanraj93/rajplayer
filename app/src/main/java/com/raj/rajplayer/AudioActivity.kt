@@ -54,6 +54,8 @@ class AudioActivity : Activity() {
     private lateinit var repBtn: TextView
     private lateinit var artImg: ImageView
     private lateinit var artNote: TextView
+    private lateinit var artBoxView: FrameLayout
+    private lateinit var artGrad: GradientDrawable
     private lateinit var rootView: FrameLayout
     private lateinit var gearButton: TextView
     private lateinit var topBarView: LinearLayout
@@ -155,6 +157,7 @@ class AudioActivity : Activity() {
         t.setTextColor(color)
         t.gravity = Gravity.CENTER
         t.setPadding(dp(12), dp(8), dp(12), dp(8))
+        t.setShadowLayer(4f, 0f, 1f, 0xCC000000.toInt())
         t.setOnClickListener { f(t) }
         if (!sym.contains("\u2699")) rgbTargets.add { c -> t.setTextColor(c) }
         return t
@@ -304,7 +307,7 @@ class AudioActivity : Activity() {
         val top = LinearLayout(this)
         topBarView = top
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setBackgroundColor(bar)
+        top.setBackgroundColor(Color.TRANSPARENT)
         top.setPadding(dp(4), dp(2), dp(4), dp(2))
         val videoSession = intent.getBooleanExtra("fromVideo", false) || Prefs.audioModeSession(this)
         top.addView(ib("←", 24f, ic) {
@@ -347,7 +350,9 @@ class AudioActivity : Activity() {
         // ---- album art ----
         val artSize = Math.min(resources.displayMetrics.widthPixels - dp(64), dp(340))
         val artBox = FrameLayout(this)
+        artBoxView = artBox
         val g = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ac, 0xFF000000.toInt()))
+        artGrad = g
         artBox.background = g
         artBox.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, o: Outline) {
@@ -510,7 +515,7 @@ class AudioActivity : Activity() {
             seek.progressTintList = ColorStateList.valueOf(c)
             seek.thumbTintList = ColorStateList.valueOf(c)
         }
-        rgbTargets.add { c -> g.setColors(intArrayOf(c, 0xFF000000.toInt())) }
+        rgbTargets.add { c -> if (Prefs.audioWall(this).isNullOrEmpty()) artGrad.setColors(intArrayOf(c, 0xFF000000.toInt())) }
         rgbTargets.add { c -> titleTv.setTextColor(c) }
 
         Engine.listener = lis
@@ -650,7 +655,7 @@ class AudioActivity : Activity() {
                 intArrayOf(palette[0], palette[3], 0xFF05060B.toInt())
             )
         }
-        topBarView.setBackgroundColor(palette[3])
+        topBarView.setBackgroundColor(Color.TRANSPARENT)
         titleTv.setTextColor(text)
         subTv.setTextColor(text)
         curTv.setTextColor(text)
@@ -665,14 +670,35 @@ class AudioActivity : Activity() {
         ui.removeCallbacks(rgbTick)
         if (audioRgbEnabled() && rgbTargets.isNotEmpty()) ui.post(rgbTick)
         val wall = Prefs.audioWall(this)
-        if (!wall.isNullOrEmpty()) try {
-            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageURI(Uri.parse(wall)) }
-            val dim = View(this).apply { setBackgroundColor(0x99000000.toInt()) }
-            rootView.addView(iv, 0, FrameLayout.LayoutParams(MP, MP))
-            rootView.addView(dim, 1, FrameLayout.LayoutParams(MP, MP))
-            wallView = iv
-            wallDim = dim
-        } catch (_: Exception) { }
+        val hasWall = !wall.isNullOrEmpty()
+        if (hasWall) {
+            artBoxView.visibility = View.INVISIBLE
+            artBoxView.background = null
+            try {
+                val iv = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageURI(Uri.parse(wall))
+                }
+                val dim = View(this).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(0x38000000, 0x0C000000, 0x24000000, 0xBB000000.toInt())
+                    )
+                }
+                rootView.addView(iv, 0, FrameLayout.LayoutParams(MP, MP))
+                rootView.addView(dim, 1, FrameLayout.LayoutParams(MP, MP))
+                wallView = iv
+                wallDim = dim
+            } catch (_: Exception) {
+                artGrad.setColors(intArrayOf(accent, 0xFF000000.toInt()))
+                artBoxView.background = artGrad
+                artBoxView.visibility = View.VISIBLE
+            }
+        } else {
+            artGrad.setColors(intArrayOf(accent, 0xFF000000.toInt()))
+            artBoxView.background = artGrad
+            artBoxView.visibility = View.VISIBLE
+        }
     }
 
     @Deprecated("Deprecated in Java")
