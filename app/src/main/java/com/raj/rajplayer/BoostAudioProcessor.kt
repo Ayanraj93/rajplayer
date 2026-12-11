@@ -6,42 +6,35 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.min
+import kotlin.math.sqrt
+import kotlin.math.tanh
 
 @OptIn(UnstableApi::class)
 class BoostAudioProcessor : BaseAudioProcessor() {
 
     companion object {
-        // Leave ~1 dB headroom so Android AudioFlinger & phone speakers never crackle
-        private const val CEILING = 0.90f
-        private const val HARD_LIMIT = 0.93f
+        private const val KNEE = 0.78f
+        private const val HEADROOM = 0.17f // Smooth ceiling at 0.95f (zero harsh digital clipping)
     }
 
     @Volatile
     private var boostPercent: Int = 100
 
     @Volatile
-    private var targetGain: Float = 1f
+    private var driveGain: Float = 1f
 
     private var channelCount: Int = 2
-    private var holdFrames: Int = 864
-    private var releaseCoeff: Float = 0.99985f
-    private var gainReleaseCoeff: Float = 0.0002f
-
-    private var peakEnv: Float = 0f
-    private var holdCounter: Int = 0
-    private var curGain: Float = 1f
+    private var rmsSq: Float = 0f
 
     fun setBoostPercent(percent: Int) {
         val clamped = percent.coerceIn(0, 300)
         boostPercent = clamped
-        targetGain = if (clamped <= 100) {
+        driveGain = if (clamped <= 100) {
             1f
         } else {
-            val extra = (clamped - 100) / 100f
-            // Clean perceptual loudness boost: 150%->1.95x, 200%->3.2x, 250%->4.65x, 300%->6.3x
-            1f + extra * 1.70f + extra * extra * 0.475f
+            val t = (clamped - 100) / 200f // 0..1
+            // Clear audible step-up: 150% -> 1.61x, 200% -> 2.40x, 250% -> 3.36x, 300% -> 4.50x
+            1f + t * 2.10f + t * t * 1.40f
         }
     }
 
@@ -53,47 +46,27 @@ class BoostAudioProcessor : BaseAudioProcessor() {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         channelCount = inputAudioFormat.channelCount.coerceAtLeast(1)
-        val sr = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
-        // 18ms peak hold prevents bass-wave ripple/buzzing; 150ms smooth release keeps loudness clean
-        holdFrames = ((sr * 0.018).toInt()).coerceAtLeast(1)
-        releaseCoeff = exp(-1.0 / (sr * 0.15)).toFloat()
-        gainReleaseCoeff = (1.0 - exp(-1.0 / (sr * 0.12))).toFloat()
-        peakEnv = 0f
-        holdCounter = 0
-        curGain = 1f
+        rmsSq = 0f
         return inputAudioFormat
     }
 
-    private fun nextFrameGain(framePeak: Float, gainTarget: Float): Float {
-        if (framePeak >= peakEnv) {
-            peakEnv = framePeak
-            holdCounter = holdFrames
-        } else if (holdCounter > 0) {
-            holdCounter--
-        } else {
-            peakEnv *= releaseCoeff
-        }
-        val maxAllowed = if (peakEnv > 0.0005f) CEILING / peakEnv else gainTarget
-        val desiredGain = min(gainTarget, maxAllowed)
-        if (desiredGain < curGain) {
-            curGain = desiredGain
-        } else {
-            curGain += (desiredGain - curGain) * gainReleaseCoeff
-        }
-        return curGain
+    private fun softCeiling(x: Float): Float {
+        val a = abs(x)
+        if (a <= KNEE) return x
+        val over = (a - KNEE) / HEADROOM
+        val shaped = KNEE + HEADROOM * tanh(over.toDouble()).toFloat()
+        return if (x < 0f) -shaped else shaped
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
-        val gainTarget = targetGain
+        val drive = driveGain
         val out = replaceOutputBuffer(remaining)
 
-        if (gainTarget <= 1.001f) {
-            peakEnv = 0f
-            holdCounter = 0
-            curGain = 1f
+        if (drive <= 1.001f) {
+            rmsSq = 0f
             out.put(inputBuffer)
             out.flip()
             return
@@ -108,19 +81,26 @@ class BoostAudioProcessor : BaseAudioProcessor() {
                 val frameBytes = ch * 2
                 val endAligned = pos + ((limit - pos) / frameBytes) * frameBytes
                 while (pos < endAligned) {
-                    var framePeak = 0f
+                    var sumSq = 0f
                     var c = 0
                     while (c < ch) {
-                        val a = abs(inputBuffer.getShort(pos + c * 2) / 32768f)
-                        if (a > framePeak) framePeak = a
+                        val s = inputBuffer.getShort(pos + c * 2) / 32768f
+                        sumSq += s * s
                         c++
                     }
-                    val g = nextFrameGain(framePeak, gainTarget)
+                    val frameEnergy = sumSq / ch
+                    val coeff = if (frameEnergy > rmsSq) 0.012f else 0.0015f
+                    rmsSq += (frameEnergy - rmsSq) * coeff
+                    val rms = sqrt(rmsSq.toDouble()).toFloat()
+                    // Gentle AGC keeps loud bass clean without squashing boost back to 1.0x
+                    val excess = (rms * drive - 0.58f).coerceAtLeast(0f)
+                    val effGain = drive / (1f + excess * 0.38f)
+
                     c = 0
                     while (c < ch) {
-                        val s = (inputBuffer.getShort(pos + c * 2) / 32768f) * g
-                        val safe = s.coerceIn(-HARD_LIMIT, HARD_LIMIT)
-                        val outSample = (safe * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        val s = (inputBuffer.getShort(pos + c * 2) / 32768f) * effGain
+                        val shaped = softCeiling(s)
+                        val outSample = (shaped * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                         out.putShort(outSample)
                         c++
                     }
@@ -136,18 +116,24 @@ class BoostAudioProcessor : BaseAudioProcessor() {
                 val frameBytes = ch * 4
                 val endAligned = pos + ((limit - pos) / frameBytes) * frameBytes
                 while (pos < endAligned) {
-                    var framePeak = 0f
+                    var sumSq = 0f
                     var c = 0
                     while (c < ch) {
-                        val a = abs(inputBuffer.getFloat(pos + c * 4))
-                        if (a > framePeak) framePeak = a
+                        val s = inputBuffer.getFloat(pos + c * 4)
+                        sumSq += s * s
                         c++
                     }
-                    val g = nextFrameGain(framePeak, gainTarget)
+                    val frameEnergy = sumSq / ch
+                    val coeff = if (frameEnergy > rmsSq) 0.012f else 0.0015f
+                    rmsSq += (frameEnergy - rmsSq) * coeff
+                    val rms = sqrt(rmsSq.toDouble()).toFloat()
+                    val excess = (rms * drive - 0.58f).coerceAtLeast(0f)
+                    val effGain = drive / (1f + excess * 0.38f)
+
                     c = 0
                     while (c < ch) {
-                        val s = inputBuffer.getFloat(pos + c * 4) * g
-                        out.putFloat(s.coerceIn(-HARD_LIMIT, HARD_LIMIT))
+                        val s = inputBuffer.getFloat(pos + c * 4) * effGain
+                        out.putFloat(softCeiling(s))
                         c++
                     }
                     pos += frameBytes

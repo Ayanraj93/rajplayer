@@ -180,6 +180,7 @@ object Engine {
         android.os.Handler(pbThread.looper).post {
             PerfBoost.setPlaybackThreadId(android.os.Process.myTid())
         }
+        AudioFxManager.init(app)
         val exo = ExoPlayer.Builder(app, renderers)
             .setPlaybackLooper(pbThread.looper)
             .setLoadControl(loadControl)
@@ -524,6 +525,7 @@ object Engine {
     fun sleep(minutes: Int) { main.removeCallbacks(sleepRun); if (minutes > 0) main.postDelayed(sleepRun, minutes * 60000L) }
     fun stopAll(ctx: Context) {
         saveProgress(); main.removeCallbacks(sleepRun); resumeOnFocus = false; resumeAfterBluetooth = false
+        AudioFxManager.release()
         try { mp?.player?.stop(); mp?.player?.release() } catch (_: Exception) { }
         PerfBoost.resetProfile()
         mp = null; active = false; ended = false; releaseLocks(); PlaybackService.stop(ctx); listener?.onItemChanged()
@@ -623,14 +625,7 @@ object Engine {
 
 object Dialogs {
     fun eq(a: Activity) {
-        val p = Engine.mp ?: return
-        val n = MediaPlayer.Equalizer.getPresetCount()
-        val names = ArrayList<String>(); names.add("Normal / Off")
-        for (k in 0 until n) names.add(MediaPlayer.Equalizer.getPresetName(k))
-        AlertDialog.Builder(a).setTitle("Equalizer Presets").setItems(names.toTypedArray()) { _, i ->
-            if (i == 0) p.setEqualizer(null) else p.setEqualizer(MediaPlayer.Equalizer.createFromPreset(i - 1))
-            Toast.makeText(a, "Equalizer: ${names[i]}", Toast.LENGTH_SHORT).show()
-        }.show()
+        AudioFxManager.showDialog(a)
     }
     fun boost(a: Activity) {
         val p = Engine.mp ?: return
