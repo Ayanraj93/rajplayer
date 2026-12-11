@@ -93,3 +93,39 @@ dependencies {
     // LGPL LAME 3.100 Prefab package; built for Android native ABIs.
     implementation("com.fpliu.ndk.pkg.prefab.android.21:lame:3.100")
 }
+
+
+// Auto-inject XOR-obfuscated SHA-256 of active signing keystore into SigLockData.kt before compile
+val sigKsFile = file("debug.keystore")
+val sigOutFile = file("src/main/java/com/raj/rajplayer/SigLockData.kt")
+val generateSigLock = tasks.register("generateSigLock") {
+    doLast {
+        val bytes = if (sigKsFile.exists()) {
+            val ks = try {
+                java.security.KeyStore.getInstance(sigKsFile, "rajplayer123".toCharArray())
+            } catch (_: Exception) {
+                java.security.KeyStore.getInstance("JKS").apply {
+                    sigKsFile.inputStream().use { load(it, "rajplayer123".toCharArray()) }
+                }
+            }
+            val alias = if (ks.containsAlias("rajplayer")) "rajplayer" else if (ks.aliases().hasMoreElements()) ks.aliases().nextElement() else null
+            if (alias != null) {
+                val cert = ks.getCertificate(alias)
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                IntArray(digest.size) { i -> (digest[i].toInt() and 0xFF) xor ((0x5A + i * 13) and 0xFF) }
+            } else IntArray(0)
+        } else IntArray(0)
+        val arrLiteral = bytes.joinToString(", ")
+        sigOutFile.writeText(
+            "package com.raj.rajplayer\n\n" +
+            "internal object SigLockData {\n" +
+            "    val MASKED: IntArray = intArrayOf($arrLiteral)\n" +
+            "    const val BASE: Int = 0x5A\n" +
+            "    const val STEP: Int = 13\n" +
+            "}\n"
+        )
+    }
+}
+tasks.matching { it.name == "preBuild" || (it.name.startsWith("compile") && it.name.endsWith("Kotlin")) }.configureEach {
+    dependsOn(generateSigLock)
+}

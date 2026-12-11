@@ -222,6 +222,7 @@ class AudioActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!LaunchPassLock.guardExternalActivity(this)) return
         try {
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(audioPalette(Prefs.audioTheme(this))[0]))
         } catch (_: Exception) { }
@@ -737,6 +738,7 @@ class AudioActivity : Activity() {
     }
 
     override fun onResume() {
+        if (!LaunchPassLock.guardExternalActivity(this)) { super.onResume(); return }
         super.onResume()
         visible = true
         switchingToVideo = false
@@ -753,6 +755,7 @@ class AudioActivity : Activity() {
     }
 
     override fun onPause() {
+        if (!LaunchPassLock.isUnlocked(this)) { super.onPause(); return }
         visible = false
         settingsGearMotion?.stop()
         settingsGearMotion = null
@@ -781,6 +784,7 @@ class AudioActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (!LaunchPassLock.isUnlocked(this)) { super.onDestroy(); return }
         visible = false
         // Keep the persisted session flag while background audio continues; Back to Video clears it.
         settingsGearMotion?.stop()

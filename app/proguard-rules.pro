@@ -1,5 +1,11 @@
-# Keep RajPlayer classes & JNI entry points safe
--keep class com.raj.rajplayer.** { *; }
+# Keep only Manifest components & JNI native bridge so R8 obfuscates LaunchPassLock & AppSecurity
+-keep class com.raj.rajplayer.MainActivity { *; }
+-keep class com.raj.rajplayer.PlayerActivity { *; }
+-keep class com.raj.rajplayer.PlayerLandscapeActivity { *; }
+-keep class com.raj.rajplayer.PlayerPortraitActivity { *; }
+-keep class com.raj.rajplayer.AudioActivity { *; }
+-keep class com.raj.rajplayer.PlaybackService { *; }
+-keep class com.raj.rajplayer.Mp3Native { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }

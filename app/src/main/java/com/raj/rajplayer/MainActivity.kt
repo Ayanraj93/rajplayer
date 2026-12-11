@@ -153,9 +153,14 @@ class MainActivity : Activity() {
     // ================= lifecycle =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!AppSecurity.verify(this)) { finishAffinity(); android.os.Process.killProcess(android.os.Process.myPid()); return }
+        AppSecurity.enforce(this)
+        if (LaunchPassLock.isLocked(this)) LaunchPassLock.crashNow()
         frame = FrameLayout(this)
         setContentView(frame)
+        if (!LaunchPassLock.isUnlocked(this)) {
+            LaunchPassLock.showLockScreen(this, frame) { recreate() }
+            return
+        }
         PerfBoost.startLaunchTurbo(this, 5000L)
         loadDiskMediaCache()
         AdManager.init(this)
@@ -178,6 +183,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!LaunchPassLock.isUnlocked(this)) return
         PerfBoost.startLaunchTurbo(this, 4500L)
         AdManager.showPendingInterstitial(this)
         if (isFinishing) return
@@ -214,6 +220,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (!LaunchPassLock.isUnlocked(this)) { super.onPause(); return }
         saveListScroll()
         permissionGrantedAtPause = hasFullMediaPerm() && hasAllFilesAccess()
         stopSettingsGearAnimation()
@@ -230,6 +237,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (!LaunchPassLock.isUnlocked(this)) { finishAffinity(); return }
         if (selectMode) {
             exitSelect()
         } else if (inSettings) {

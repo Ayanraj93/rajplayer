@@ -1437,6 +1437,7 @@ open class PlayerActivity : Activity() {
     // ================= lifecycle =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!LaunchPassLock.guardExternalActivity(this)) return
         val cont = intent.getBooleanExtra("cont", false) && Engine.active && Engine.isVideo
         var uris: List<Uri> = emptyList()
         var names: List<String> = emptyList()
@@ -2097,6 +2098,7 @@ open class PlayerActivity : Activity() {
     }
 
     override fun onResume() {
+        if (!LaunchPassLock.guardExternalActivity(this)) { super.onResume(); return }
         super.onResume()
         PerfBoost.attachActivity(this)
         Engine.playerForeground = true
@@ -2122,6 +2124,7 @@ open class PlayerActivity : Activity() {
     }
 
     override fun onPause() {
+        if (!LaunchPassLock.isUnlocked(this)) { super.onPause(); return }
         Engine.playerForeground = false
         stopControlAnimations()
         super.onPause()
@@ -2149,6 +2152,7 @@ open class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (!LaunchPassLock.isUnlocked(this)) { super.onDestroy(); return }
         stopTopIconGlow()
         stopHeadphoneAnimations()
         playerGearMotion?.stop()
