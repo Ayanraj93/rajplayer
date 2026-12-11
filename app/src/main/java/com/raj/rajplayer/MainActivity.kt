@@ -418,11 +418,21 @@ class MainActivity : Activity() {
         v.setPadding(dp(10), dp(8), dp(10), dp(8))
         if (t.contains("\u2699")) {
             settingsGearIcon = v
+            v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {
+                    if (!inSettings && !selectMode) startSettingsGearAnimation()
+                }
+                override fun onViewDetachedFromWindow(view: View) {
+                    stopSettingsGearAnimation()
+                }
+            })
         }
         v.setOnClickListener {
             if (t.contains("\u2699")) {
+                if (homeGearMotion == null) startSettingsGearAnimation()
                 homeGearMotion?.tap()
-                ui.postDelayed({ stopSettingsGearAnimation() }, 700L)
+                openSettingsLauncherDialog()
+                return@setOnClickListener
             }
             f()
         }
@@ -1855,37 +1865,10 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("rajplayer_gesture_guide", MODE_PRIVATE)
         if (prefs.getBoolean("shown", false)) return
         gestureGuideShowing = true
-        val message = """
-            VIDEO PLAYER
-            • Single tap: controls + Android bars show
-            • Next single tap: only Android bars hide
-            • Left / Right double tap: seek backward / forward 3 × interval
-            • Centre double tap: show / hide all controls
-
-            AUDIO PLAYER / AUDIO MODE
-            • Double tap empty area: Android bars show / hide
-            • Back arrow / phone Back: return to Video List; playback stays in background
-            • Back to Video: reopen the video player
-
-            MAIN SCREEN
-            • Long press Love Player title: open multiple-video selection for conversion
-        """.trimIndent()
-        AlertDialog.Builder(this)
-            .setTitle("Love Player Gesture Guide")
-            .setMessage(message)
-            .setPositiveButton("Got it") { _, _ ->
-                prefs.edit().putBoolean("shown", true).apply()
-                gestureGuideShowing = false
-            }
-            .setNegativeButton("Skip") { _, _ ->
-                prefs.edit().putBoolean("shown", true).apply()
-                gestureGuideShowing = false
-            }
-            .setOnCancelListener {
-                prefs.edit().putBoolean("shown", true).apply()
-                gestureGuideShowing = false
-            }
-            .show()
+        GestureGuideDialog.show(this) {
+            prefs.edit().putBoolean("shown", true).apply()
+            gestureGuideShowing = false
+        }
     }
 
     // ================= Home =================
@@ -1912,12 +1895,14 @@ class MainActivity : Activity() {
             head.addView(sym("\u2715", ic) { exitSelect() })
             val cnt = TextView(this)
             cnt.text = selected.size.toString() + " selected"
-            cnt.textSize = 17f
+            cnt.textSize = 15.5f
+            cnt.setSingleLine(true)
+            cnt.ellipsize = TextUtils.TruncateAt.END
             cnt.setTextColor(tc)
             selCountTv = cnt
             head.addView(cnt, LinearLayout.LayoutParams(0, WC, 1f))
             head.addView(sym("\u2611", ic) { selectAll() })
-            head.addView(sym("\uD83D\uDCE4", ic) {
+            head.addView(SelectActionIcons.makeAction(this, SelectActionIcons.Kind.SHARE, "Share", tc) {
                 val chosen = (shown + videos + audios).distinctBy { it.uri.toString() }
                     .filter { selected.contains(it.uri.toString()) }
                 if (chosen.isEmpty()) toast("Select videos first")
@@ -1936,8 +1921,12 @@ class MainActivity : Activity() {
                     }
                 })
             } else {
-                head.addView(sym("\u2B50", ic) { favSelected() })
-                head.addView(sym("\uD83D\uDDD1", Color.parseColor("#FF5252")) { confirmDelete() })
+                head.addView(SelectActionIcons.makeAction(this, SelectActionIcons.Kind.FAVORITE, "Favorite", tc) {
+                    favSelected()
+                })
+                head.addView(SelectActionIcons.makeAction(this, SelectActionIcons.Kind.DELETE, "Delete", tc) {
+                    confirmDelete()
+                })
             }
         } else {
             selCountTv = null
@@ -2351,7 +2340,7 @@ class MainActivity : Activity() {
             b.layoutParams = lp
             b.setOnClickListener {
                 Prefs.setColor(this, key, c)
-                refreshSettings()
+                onThemeColorChanged()
             }
             row.addView(b)
         }
@@ -2372,16 +2361,108 @@ class MainActivity : Activity() {
             if (!s.startsWith("#")) s = "#" + s
             try {
                 Prefs.setColor(this, key, Color.parseColor(s))
-                refreshSettings()
+                onThemeColorChanged()
             } catch (e: Exception) {
                 toast("Invalid hex code")
             }
         })
         er.addView(button("Reset", ac) {
             Prefs.clearColor(this, key)
-            refreshSettings()
+            onThemeColorChanged()
         })
         root.addView(er)
+    }
+
+
+    private var customizeThemeDialog: AlertDialog? = null
+    private var customizeThemeScrollY = 0
+
+    private fun onThemeColorChanged() {
+        val wasOpen = customizeThemeDialog?.isShowing == true
+        if (wasOpen) {
+            customizeThemeDialog?.dismiss()
+            customizeThemeDialog = null
+        }
+        if (inSettings) refreshSettings() else showHome()
+        if (wasOpen) openCustomizeThemeDialog()
+    }
+
+    private fun openSettingsLauncherDialog() {
+        val opts = arrayOf(
+            "\uD83C\uDFA8 Customize Theme",
+            "\u2699\uFE0F App Settings",
+            "\u2728 Gesture Guide"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Love Player Settings")
+            .setItems(opts) { _, which ->
+                when (which) {
+                    0 -> openCustomizeThemeDialog()
+                    1 -> showSettings()
+                    2 -> GestureGuideDialog.show(this) {}
+                }
+            }
+            .show()
+    }
+
+    private fun openCustomizeThemeDialog() {
+        customizeThemeDialog?.dismiss()
+        val tc = Prefs.text(this)
+        val ac = Prefs.accent(this)
+        val bgCol = Prefs.bg(this)
+
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(bgCol)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), ac)
+            }
+        }
+        outer.addView(label("\uD83C\uDFA8 Customize Theme", 20f, ac))
+
+        val sv = ScrollView(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(label("Colours (palette or custom hex)", 15f, tc))
+        colorPicker(root, "Background", Prefs.K_BG)
+        colorPicker(root, "Accent", Prefs.K_ACCENT)
+        colorPicker(root, "General Text", Prefs.K_TEXT)
+        colorPicker(root, "Video Title Bar", Prefs.K_VBAR)
+        colorPicker(root, "Video Title Text", Prefs.K_VTEXT)
+        colorPicker(root, "Audio Title Bar", Prefs.K_ABAR)
+        colorPicker(root, "Audio Title Text", Prefs.K_ATEXT)
+        colorPicker(root, "General Icon Colour", Prefs.K_ICON)
+        root.addView(button("Reset all colours to theme", ac) {
+            Prefs.resetColors(this)
+            onThemeColorChanged()
+        })
+        sv.addView(root)
+        sv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            customizeThemeScrollY = scrollY
+        }
+        outer.addView(sv, LinearLayout.LayoutParams(MP, 0, 1f))
+        outer.addView(button("Done", ac) {
+            customizeThemeScrollY = 0
+            customizeThemeDialog?.dismiss()
+            customizeThemeDialog = null
+        })
+
+        val dlg = AlertDialog.Builder(this)
+            .setView(outer)
+            .setOnDismissListener {
+                if (customizeThemeDialog != null && !customizeThemeDialog!!.isShowing) {
+                    customizeThemeDialog = null
+                }
+            }
+            .create()
+        customizeThemeDialog = dlg
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+        sv.post { sv.scrollTo(0, customizeThemeScrollY) }
     }
 
     private fun showSettings() {
@@ -2586,19 +2667,14 @@ class MainActivity : Activity() {
             12f, tc
         ))
 
-        // ---- colours ----
-        root.addView(label("Colours (palette or custom hex)", 16f, tc))
-        colorPicker(root, "Background", Prefs.K_BG)
-        colorPicker(root, "Accent", Prefs.K_ACCENT)
-        colorPicker(root, "General Text", Prefs.K_TEXT)
-        colorPicker(root, "Video Title Bar", Prefs.K_VBAR)
-        colorPicker(root, "Video Title Text", Prefs.K_VTEXT)
-        colorPicker(root, "Audio Title Bar", Prefs.K_ABAR)
-        colorPicker(root, "Audio Title Text", Prefs.K_ATEXT)
-        colorPicker(root, "General Icon Colour", Prefs.K_ICON)
-        root.addView(button("Reset all colours to theme", ac) {
-            Prefs.resetColors(this)
-            refreshSettings()
+        // ---- customize theme (opens on tap) ----
+        root.addView(label("Customize Theme", 16f, tc))
+        root.addView(button("\uD83C\uDFA8 Customize Theme (Colours)", ac) {
+            customizeThemeScrollY = 0
+            openCustomizeThemeDialog()
+        })
+        root.addView(button("\u2728 View Gesture Guide", ac) {
+            GestureGuideDialog.show(this) {}
         })
 
         // ---- wallpaper ----

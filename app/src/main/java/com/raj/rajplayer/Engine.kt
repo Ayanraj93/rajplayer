@@ -151,10 +151,12 @@ object Engine {
                     .setMaxPcmBufferDurationUs(1_500_000)
                     .setPcmBufferMultiplicationFactor(8)
                     .build()
+                boostProcessor.setBoostPercent(boostPercent)
                 return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                     .setAudioTrackBufferSizeProvider(bufferProvider)
+                    .setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(boostProcessor))
                     .build()
             }
         }
@@ -499,6 +501,8 @@ object Engine {
         val target = if (idx > 0) idx - 1 else items.lastIndex
         loadAt(ctx, target)
     }
+    val boostProcessor = BoostAudioProcessor()
+    @Volatile var boostPercent: Int = 100
     @Volatile private var ioRecoveryCount = 0
     @Volatile private var lastIoRecoveryAt = 0L
     @Volatile private var lastSeekTargetMs = -1L
@@ -630,11 +634,154 @@ object Dialogs {
     }
     fun boost(a: Activity) {
         val p = Engine.mp ?: return
-        val vals = intArrayOf(100, 125, 150, 175, 200)
-        val names = arrayOf("100% (Normal)", "125%", "150%", "175%", "200% (Max Boost)")
-        AlertDialog.Builder(a).setTitle("Audio Volume Boost").setItems(names) { _, i ->
-            p.setVolume(vals[i]); Toast.makeText(a, "Audio Boost ${vals[i]}% (device output capped at 100%)", Toast.LENGTH_SHORT).show()
-        }.show()
+        val d = a.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val cur = Engine.boostPercent.coerceIn(100, 300)
+
+        val box = android.widget.LinearLayout(a).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#111724"))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), android.graphics.Color.parseColor("#00E5FF"))
+            }
+        }
+
+        val title = android.widget.TextView(a).apply {
+            text = "\uD83D\uDD0A Super Audio Booster"
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#00E5FF"))
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+        }
+        box.addView(title)
+
+        val pctTv = android.widget.TextView(a).apply {
+            textSize = 28f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        box.addView(pctTv)
+
+        val statusTv = android.widget.TextView(a).apply {
+            textSize = 12.5f
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        box.addView(statusTv)
+
+        val sb = android.widget.SeekBar(a).apply {
+            max = 200
+            progress = cur - 100
+        }
+
+        fun applyVal(percent: Int, updateBar: Boolean) {
+            val clamped = percent.coerceIn(100, 300)
+            p.setVolume(clamped)
+            if (updateBar && sb.progress != clamped - 100) sb.progress = clamped - 100
+            val col = when {
+                clamped <= 100 -> android.graphics.Color.parseColor("#00E676")
+                clamped <= 175 -> android.graphics.Color.parseColor("#00E5FF")
+                clamped <= 240 -> android.graphics.Color.parseColor("#FFAB40")
+                else -> android.graphics.Color.parseColor("#FF4081")
+            }
+            pctTv.text = "${clamped}%"
+            pctTv.setTextColor(col)
+            statusTv.text = when {
+                clamped <= 100 -> "Normal Volume (Boost Off)"
+                clamped <= 175 -> "Clear Boost Active"
+                clamped <= 240 -> "High Sound Booster Active"
+                else -> "Ultra Max Booster Active (Soft-Limited)"
+            }
+            statusTv.setTextColor(col)
+            sb.progressTintList = android.content.res.ColorStateList.valueOf(col)
+            sb.thumbTintList = android.content.res.ColorStateList.valueOf(col)
+        }
+
+        sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) applyVal(100 + progress, false)
+            }
+            override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+        })
+        box.addView(sb)
+
+        val presetRow = android.widget.LinearLayout(a).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(6))
+        }
+        for (pv in intArrayOf(100, 150, 200, 250, 300)) {
+            val b = android.widget.TextView(a).apply {
+                text = "${pv}%"
+                textSize = 12f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(android.graphics.Color.WHITE)
+                gravity = android.view.Gravity.CENTER
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.parseColor("#1E283D"))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), android.graphics.Color.parseColor("#44577A"))
+                }
+                setOnClickListener { applyVal(pv, true) }
+            }
+            presetRow.addView(b, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = if (pv < 300) dp(5) else 0
+            })
+        }
+        box.addView(presetRow)
+
+        applyVal(cur, true)
+
+        var dlg: AlertDialog? = null
+        val bottomRow = android.widget.LinearLayout(a).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val resetBtn = android.widget.TextView(a).apply {
+            text = "Reset 100%"
+            textSize = 13.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#FF7043"))
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#22FF7043"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), android.graphics.Color.parseColor("#FF7043"))
+            }
+            setOnClickListener { applyVal(100, true) }
+        }
+        val doneBtn = android.widget.TextView(a).apply {
+            text = "Done"
+            textSize = 13.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#061612"))
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#00E676"))
+                cornerRadius = dp(20).toFloat()
+            }
+            setOnClickListener {
+                Toast.makeText(a, "Audio Boost: ${Engine.boostPercent}%", Toast.LENGTH_SHORT).show()
+                dlg?.dismiss()
+            }
+        }
+        bottomRow.addView(resetBtn, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(8)
+        })
+        bottomRow.addView(doneBtn, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(bottomRow)
+
+        val dialog = AlertDialog.Builder(a).setView(box).create()
+        dlg = dialog
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
     }
     fun sleep(a: Activity) {
         val mins = intArrayOf(0, 15, 30, 45, 60, 90)

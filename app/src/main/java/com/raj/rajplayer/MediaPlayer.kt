@@ -35,6 +35,7 @@ class MediaPlayer(val player: ExoPlayer) {
     private var texture: TextureView? = null
     private var equalizer: AndroidEqualizer? = null
     private var loudness: android.media.audiofx.LoudnessEnhancer? = null
+    private var loudnessSessionId: Int = 0
     private var scaleType: ScaleType = ScaleType.SURFACE_BEST_FIT
     private var layoutChangeListener: android.view.View.OnLayoutChangeListener? = null
     private var surfaceCallback: android.view.SurfaceHolder.Callback? = null
@@ -47,6 +48,9 @@ class MediaPlayer(val player: ExoPlayer) {
         player.addListener(object : androidx.media3.common.Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 adjustSurface()
+            }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                applyLoudnessEffect(Engine.boostPercent, audioSessionId)
             }
         })
     }
@@ -99,27 +103,31 @@ class MediaPlayer(val player: ExoPlayer) {
         // Media3 does not expose a general per-item audio delay setter.
     }
 
-    fun setVolume(percent: Int) {
-        player.volume =
-            (percent.coerceAtMost(100) / 100f).coerceIn(0f, 1f)
-
+    private fun applyLoudnessEffect(percent: Int, sessionId: Int) {
         try {
             if (percent > 100) {
-                if (loudness == null) {
-                    loudness = android.media.audiofx.LoudnessEnhancer(
-                        player.audioSessionId
-                    )
+                if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
+                if (loudness == null || loudnessSessionId != sessionId) {
+                    try { loudness?.release() } catch (_: Exception) {}
+                    loudness = android.media.audiofx.LoudnessEnhancer(sessionId)
+                    loudnessSessionId = sessionId
                 }
-
-                loudness?.setTargetGain(
-                    ((percent - 100) * 6.0f).toInt()
-                )
+                val gainMb = ((percent - 100) * 10).coerceIn(0, 2000)
+                loudness?.setTargetGain(gainMb)
                 loudness?.enabled = true
             } else {
+                loudness?.setTargetGain(0)
                 loudness?.enabled = false
             }
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
+    }
+
+    fun setVolume(percent: Int) {
+        val clamped = percent.coerceIn(0, 300)
+        Engine.boostPercent = clamped
+        Engine.boostProcessor.setBoostPercent(clamped)
+        player.volume = (clamped.coerceAtMost(100) / 100f).coerceIn(0f, 1f)
+        applyLoudnessEffect(clamped, player.audioSessionId)
     }
 
     private fun bindSurfaceIfValid(sv: SurfaceView) {

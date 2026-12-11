@@ -949,7 +949,7 @@ open class PlayerActivity : Activity() {
             "Speed (ruler)  " + rateLabel(rate),
             "Smart auto-fix: " + onOff(Tuning.autoFix(this)),
             "Equalizer Presets",
-            "Audio Boost (up to 200%)",
+            "Audio Boost (up to 300%)",
             "Sleep Timer",
             "HDR & Colour Grading",
             "Audio Sync (delay)",
@@ -1429,31 +1429,9 @@ open class PlayerActivity : Activity() {
     private fun showGestureGuideIfNeeded() {
         val prefs = getSharedPreferences("rajplayer_gesture_guide", MODE_PRIVATE)
         if (prefs.getBoolean("shown", false)) return
-        val message = """
-            VIDEO PLAYER GESTURES
-
-            • Single tap: controls + Android bars show
-            • Next single tap: only Android bars hide
-            • Left double tap: seek backward 3 × interval
-            • Right double tap: seek forward 3 × interval
-            • Centre double tap: show / hide all controls
-            • Audio Player / Audio Mode double tap: Android bars show / hide
-
-            Main screen par RajPlayer title double tap: multiple video conversion selection.
-        """.trimIndent()
-        AlertDialog.Builder(this)
-            .setTitle("RajPlayer Gesture Guide")
-            .setMessage(message)
-            .setPositiveButton("Got it") { _, _ ->
-                prefs.edit().putBoolean("shown", true).apply()
-            }
-            .setNegativeButton("Skip") { _, _ ->
-                prefs.edit().putBoolean("shown", true).apply()
-            }
-            .setOnCancelListener {
-                prefs.edit().putBoolean("shown", true).apply()
-            }
-            .show()
+        GestureGuideDialog.show(this) {
+            prefs.edit().putBoolean("shown", true).apply()
+        }
     }
 
     // ================= lifecycle =================
