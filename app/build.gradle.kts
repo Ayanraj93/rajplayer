@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 plugins {
     id("com.android.application")
 }
@@ -100,18 +102,24 @@ val sigKsFile = file("debug.keystore")
 val sigOutFile = file("src/main/java/com/raj/rajplayer/SigLockData.kt")
 val generateSigLock = tasks.register("generateSigLock") {
     doLast {
-        val bytes = if (sigKsFile.exists()) {
-            val ks = try {
-                java.security.KeyStore.getInstance(sigKsFile, "rajplayer123".toCharArray())
+        val bytes: IntArray = if (sigKsFile.exists()) {
+            val ks: KeyStore = try {
+                KeyStore.getInstance(sigKsFile, "rajplayer123".toCharArray())
             } catch (_: Exception) {
-                java.security.KeyStore.getInstance("JKS").apply {
-                    sigKsFile.inputStream().use { load(it, "rajplayer123".toCharArray()) }
+                KeyStore.getInstance("JKS").also { store ->
+                    sigKsFile.inputStream().use { input ->
+                        store.load(input, "rajplayer123".toCharArray())
+                    }
                 }
             }
-            val alias = if (ks.containsAlias("rajplayer")) "rajplayer" else if (ks.aliases().hasMoreElements()) ks.aliases().nextElement() else null
+            val alias: String? = when {
+                ks.containsAlias("rajplayer") -> "rajplayer"
+                ks.aliases().hasMoreElements() -> ks.aliases().nextElement()
+                else -> null
+            }
             if (alias != null) {
                 val cert = ks.getCertificate(alias)
-                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
                 IntArray(digest.size) { i -> (digest[i].toInt() and 0xFF) xor ((0x5A + i * 13) and 0xFF) }
             } else IntArray(0)
         } else IntArray(0)
