@@ -12,6 +12,7 @@ import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.ImageView
@@ -148,10 +149,21 @@ object SelectActionIcons {
         val d = ctx.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
 
-        val box = LinearLayout(ctx).apply {
+        val box = object : LinearLayout(ctx) {
+            override fun setLayoutParams(params: ViewGroup.LayoutParams?) {
+                if (params != null) {
+                    if (params.width > 0) params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                    if (params.height in 1 until dp(48)) params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                }
+                super.setLayoutParams(params)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(7), dp(3), dp(7), dp(3))
+            clipChildren = false
+            clipToPadding = false
+            minimumWidth = dp(46)
+            setPadding(dp(5), dp(3), dp(5), dp(3))
             setOnClickListener { onClick() }
         }
 
@@ -169,14 +181,23 @@ object SelectActionIcons {
 
         val tv = TextView(ctx).apply {
             text = labelText
-            textSize = 9.2f
+            textSize = 9.5f
+            maxLines = 1
             setSingleLine(true)
+            ellipsize = null
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(labelColor)
-            alpha = 0.72f
+            alpha = 0.78f
             setPadding(0, dp(2), 0, 0)
         }
-        box.addView(tv)
+        box.addView(
+            tv,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         val rgbColors = when (kind) {
             Kind.SHARE -> intArrayOf(
@@ -218,15 +239,7 @@ object SelectActionIcons {
                 interpolator = LinearInterpolator()
                 addUpdateListener { iv.rotation = it.animatedValue as Float }
             }
-            Kind.DELETE -> {
-                iv.cameraDistance = 8000f * d
-                ValueAnimator.ofFloat(0f, 360f).apply {
-                    duration = 800L
-                    repeatCount = ValueAnimator.INFINITE
-                    interpolator = LinearInterpolator()
-                    addUpdateListener { iv.rotationY = it.animatedValue as Float }
-                }
-            }
+            Kind.DELETE -> null
             Kind.SHARE -> null
         }
 
