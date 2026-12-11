@@ -103,22 +103,11 @@ class MediaPlayer(val player: ExoPlayer) {
         // Media3 does not expose a general per-item audio delay setter.
     }
 
-    private fun applyLoudnessEffect(percent: Int, sessionId: Int) {
+    private fun applyLoudnessEffect(@Suppress("UNUSED_PARAMETER") percent: Int, @Suppress("UNUSED_PARAMETER") sessionId: Int) {
+        // Keep Android LoudnessEnhancer off to avoid double-boost clipping on top of BoostAudioProcessor
         try {
-            if (percent > 100) {
-                if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
-                if (loudness == null || loudnessSessionId != sessionId) {
-                    try { loudness?.release() } catch (_: Exception) {}
-                    loudness = android.media.audiofx.LoudnessEnhancer(sessionId)
-                    loudnessSessionId = sessionId
-                }
-                val gainMb = ((percent - 100) * 10).coerceIn(0, 2000)
-                loudness?.setTargetGain(gainMb)
-                loudness?.enabled = true
-            } else {
-                loudness?.setTargetGain(0)
-                loudness?.enabled = false
-            }
+            loudness?.setTargetGain(0)
+            loudness?.enabled = false
         } catch (_: Exception) {}
     }
 
