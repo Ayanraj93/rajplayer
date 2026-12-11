@@ -1,5 +1,6 @@
 package com.raj.rajplayer
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -16,6 +17,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -32,12 +34,7 @@ object AudioFxManager {
     private const val K_BASS = "eq_bass"
     private const val K_VIRT = "eq_virt"
 
-    private val BG_DARK = Color.parseColor("#1C1B1B")
-    private val ROSE = Color.parseColor("#E8B7B7")
-    private val ROSE_TRACK = Color.parseColor("#6E5353")
-    private val TRACK_OFF = Color.parseColor("#3E3A3A")
-    private val BORDER_DIM = Color.parseColor("#6E6A6A")
-    private val DIVIDER_COL = Color.parseColor("#353232")
+    private val FALLBACK_ACCENT = Color.parseColor("#E8B7B7")
 
     private val REVERB_NAMES = arrayOf(
         "None", "Small Room", "Medium Room", "Large Room",
@@ -70,6 +67,32 @@ object AudioFxManager {
     private var minBandMb: Int = -1500
     private var maxBandMb: Int = 1500
     private var loaded: Boolean = false
+
+    private fun isLightColor(color: Int): Boolean {
+        val lum = 0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)
+        return lum >= 165.0
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int {
+        return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    private fun blendColors(c1: Int, c2: Int, ratio: Float): Int {
+        val r = ratio.coerceIn(0f, 1f)
+        val inv = 1f - r
+        val red = (Color.red(c1) * inv + Color.red(c2) * r).roundToInt().coerceIn(0, 255)
+        val grn = (Color.green(c1) * inv + Color.green(c2) * r).roundToInt().coerceIn(0, 255)
+        val blu = (Color.blue(c1) * inv + Color.blue(c2) * r).roundToInt().coerceIn(0, 255)
+        return Color.rgb(red, grn, blu)
+    }
+
+    private fun fallbackSurface(themeName: String): Int {
+        return when {
+            themeName.contains("light") -> Color.parseColor("#F5F6FA")
+            themeName.contains("pink") -> Color.parseColor("#21161C")
+            else -> Color.parseColor("#18181E")
+        }
+    }
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
@@ -214,9 +237,24 @@ object AudioFxManager {
         } catch (_: Exception) {}
     }
 
-    // ---- Custom Rose-Pink Pill Switch ----
-    private class PillSwitchView(ctx: Context, initial: Boolean, private val onToggle: (Boolean) -> Unit) : View(ctx) {
+    // ---- Theme-Synced Pill Switch ----
+    private class PillSwitchView(
+        ctx: Context,
+        initial: Boolean,
+        initAccent: Int,
+        private val surfaceBg: Int,
+        private val trackOffColor: Int,
+        private val thumbOffColor: Int,
+        private val onToggle: (Boolean) -> Unit
+    ) : View(ctx) {
         var checked: Boolean = initial
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
+        var accentColor: Int = initAccent
             set(value) {
                 if (field != value) {
                     field = value
@@ -239,19 +277,23 @@ object AudioFxManager {
             val r = h * 0.5f
             val trackH = h * 0.72f
             val top = (h - trackH) * 0.5f
-            pTrack.color = if (checked) ROSE_TRACK else TRACK_OFF
+            pTrack.color = if (checked) blendColors(surfaceBg, accentColor, 0.42f) else trackOffColor
             canvas.drawRoundRect(0f, top, w, top + trackH, trackH * 0.5f, trackH * 0.5f, pTrack)
             val thumbR = r * 0.92f
             val cx = if (checked) w - thumbR else thumbR
-            pThumb.color = if (checked) ROSE else Color.parseColor("#8A8686")
+            pThumb.color = if (checked) accentColor else thumbOffColor
             canvas.drawCircle(cx, h * 0.5f, thumbR, pThumb)
         }
     }
 
-    // ---- Custom Vertical Band Slider (Matches Image 1) ----
+    // ---- Theme-Synced Vertical Band Slider ----
     private class VerticalEqSlider(
         ctx: Context,
         initialFraction: Float,
+        initAccent: Int,
+        private val trackOffColor: Int,
+        private val fillOffColor: Int,
+        private val thumbOffColor: Int,
         private val onChange: (Float) -> Unit
     ) : View(ctx) {
         var fraction: Float = initialFraction.coerceIn(0f, 1f)
@@ -264,10 +306,18 @@ object AudioFxManager {
                 field = value
                 invalidate()
             }
+        var accentColor: Int = initAccent
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
         private val d = ctx.resources.displayMetrics.density
         private val pTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
         private val pFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
         private val pThumb = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val pRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
         private fun updateFromY(y: Float) {
             val pad = 12f * d
@@ -306,22 +356,33 @@ object AudioFxManager {
             val thumbY = bottom - fraction * (bottom - top)
 
             pTrack.strokeWidth = 2.6f * d
-            pTrack.color = TRACK_OFF
+            pTrack.color = trackOffColor
             canvas.drawLine(cx, top, cx, bottom, pTrack)
 
-            pFill.strokeWidth = 2.8f * d
-            pFill.color = if (activeEnabled) ROSE else Color.parseColor("#6A6666")
+            pFill.strokeWidth = 3.0f * d
+            pFill.color = if (activeEnabled) accentColor else fillOffColor
             canvas.drawLine(cx, thumbY, cx, bottom, pFill)
 
-            pThumb.color = if (activeEnabled) Color.WHITE else Color.parseColor("#B5B2B2")
-            canvas.drawCircle(cx, thumbY, 8.2f * d, pThumb)
+            val r = 8.2f * d
+            pThumb.color = if (activeEnabled) Color.WHITE else thumbOffColor
+            canvas.drawCircle(cx, thumbY, r, pThumb)
+
+            if (activeEnabled) {
+                pRing.strokeWidth = 1.6f * d
+                pRing.color = accentColor
+                canvas.drawCircle(cx, thumbY, r - 0.8f * d, pRing)
+            }
         }
     }
 
-    // ---- Custom Horizontal Slider for BassBooster & Virtualizer (Matches Image 1) ----
+    // ---- Theme-Synced Horizontal Slider (BassBooster & Virtualizer) ----
     private class HorizontalFxSlider(
         ctx: Context,
         initialFraction: Float,
+        initAccent: Int,
+        private val trackOffColor: Int,
+        private val fillOffColor: Int,
+        private val thumbOffColor: Int,
         private val onChange: (Float) -> Unit
     ) : View(ctx) {
         var fraction: Float = initialFraction.coerceIn(0f, 1f)
@@ -334,10 +395,18 @@ object AudioFxManager {
                 field = value
                 invalidate()
             }
+        var accentColor: Int = initAccent
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
         private val d = ctx.resources.displayMetrics.density
         private val pTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
         private val pFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
         private val pThumb = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val pRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
         private fun updateFromX(x: Float) {
             val pad = 11f * d
@@ -376,15 +445,22 @@ object AudioFxManager {
             val thumbX = left + fraction * (right - left)
 
             pTrack.strokeWidth = 2.6f * d
-            pTrack.color = TRACK_OFF
+            pTrack.color = trackOffColor
             canvas.drawLine(left, cy, right, cy, pTrack)
 
-            pFill.strokeWidth = 2.8f * d
-            pFill.color = if (activeEnabled) ROSE else Color.parseColor("#6A6666")
+            pFill.strokeWidth = 3.0f * d
+            pFill.color = if (activeEnabled) accentColor else fillOffColor
             canvas.drawLine(left, cy, thumbX, cy, pFill)
 
-            pThumb.color = if (activeEnabled) Color.WHITE else Color.parseColor("#B5B2B2")
-            canvas.drawCircle(thumbX, cy, 8.2f * d, pThumb)
+            val r = 8.2f * d
+            pThumb.color = if (activeEnabled) Color.WHITE else thumbOffColor
+            canvas.drawCircle(thumbX, cy, r, pThumb)
+
+            if (activeEnabled) {
+                pRing.strokeWidth = 1.6f * d
+                pRing.color = accentColor
+                canvas.drawCircle(thumbX, cy, r - 0.8f * d, pRing)
+            }
         }
     }
 
@@ -396,14 +472,35 @@ object AudioFxManager {
         val d = act.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
 
+        // Resolve active Love Player theme + slider accent colour
+        val themeName = (try { act.getSharedPreferences("rajplayer_ultra", Context.MODE_PRIVATE).getString("theme", "") ?: "" } catch (_: Exception) { "" }).lowercase()
+        val isRgbTheme = themeName.contains("rgb")
+        val rawAccent = try { Prefs.accent(act) } catch (_: Exception) { 0 }
+        var currentAccent = if ((rawAccent ushr 24) == 0 || rawAccent == 0) FALLBACK_ACCENT else rawAccent
+
+        val rawSurface = try { Prefs.bg(act) } catch (_: Exception) { fallbackSurface(themeName) }
+        val surfaceBg = if ((rawSurface ushr 24) == 0 || rawSurface == 0) fallbackSurface(themeName) else rawSurface
+        val lightSurface = isLightColor(surfaceBg)
+
+        val fgPrimary = if (lightSurface) Color.parseColor("#14141A") else Color.WHITE
+        val fgSecondary = if (lightSurface) Color.parseColor("#474754") else Color.parseColor("#E8E4E4")
+        val mutedText = if (lightSurface) Color.parseColor("#7A7A88") else Color.parseColor("#888484")
+        val trackOff = if (lightSurface) Color.parseColor("#D5D5DF") else Color.parseColor("#3E3A3A")
+        val fillOff = if (lightSurface) Color.parseColor("#9B9BA8") else Color.parseColor("#6A6666")
+        val thumbOff = if (lightSurface) Color.parseColor("#8C8C99") else Color.parseColor("#9E9A9A")
+        val borderDim = if (lightSurface) Color.parseColor("#BDBDC9") else Color.parseColor("#6E6A6A")
+        val chipOffFill = if (lightSurface) Color.parseColor("#C7C7D2") else Color.parseColor("#5C5656")
+
+        val rootBg = GradientDrawable().apply {
+            setColor(surfaceBg)
+            cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), withAlpha(currentAccent, 130))
+        }
+
         val root = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(20))
-            background = GradientDrawable().apply {
-                setColor(BG_DARK)
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#332F2F"))
-            }
+            background = rootBg
         }
 
         var dlg: AlertDialog? = null
@@ -417,7 +514,7 @@ object AudioFxManager {
         val backTv = TextView(act).apply {
             text = "\u2039"
             textSize = 30f
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
             setPadding(0, 0, dp(12), dp(2))
             setOnClickListener { dlg?.dismiss() }
         }
@@ -425,17 +522,17 @@ object AudioFxManager {
             text = "Equalizer"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
         }
         val onOffTv = TextView(act).apply {
             text = if (enabled) "ON" else "OFF"
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
             setPadding(0, 0, dp(10), 0)
         }
 
-        val presetButtons = ArrayList<Pair<Int, TextView>>()
+        val presetItems = ArrayList<Triple<Int, TextView, GradientDrawable>>()
         val bandSliders = ArrayList<VerticalEqSlider>()
         lateinit var bassSlider: HorizontalFxSlider
         lateinit var virtSlider: HorizontalFxSlider
@@ -443,6 +540,37 @@ object AudioFxManager {
         lateinit var virtValTv: TextView
         lateinit var reverbValTv: TextView
         lateinit var toggleSwitch: PillSwitchView
+        lateinit var divView: View
+
+        fun refreshPresetChips() {
+            val activeChipText = if (isLightColor(currentAccent)) Color.parseColor("#111116") else Color.WHITE
+            for ((idx, tv, bgDraw) in presetItems) {
+                val sel = (idx == selectedPreset)
+                if (sel) {
+                    bgDraw.setColor(if (enabled) currentAccent else chipOffFill)
+                    bgDraw.setStroke(0, Color.TRANSPARENT)
+                    tv.setTextColor(if (enabled) activeChipText else fgPrimary)
+                } else {
+                    bgDraw.setColor(surfaceBg)
+                    bgDraw.setStroke(dp(1), if (enabled) withAlpha(currentAccent, 110) else borderDim)
+                    tv.setTextColor(fgSecondary)
+                }
+            }
+        }
+
+        fun applyThemeAccent(col: Int) {
+            currentAccent = col
+            rootBg.setStroke(dp(1), withAlpha(col, if (enabled) 160 else 65))
+            toggleSwitch.accentColor = col
+            for (s in bandSliders) s.accentColor = col
+            bassSlider.accentColor = col
+            virtSlider.accentColor = col
+            reverbValTv.setTextColor(if (enabled) col else mutedText)
+            bassValTv.setTextColor(if (enabled) col else mutedText)
+            virtValTv.setTextColor(if (enabled) col else mutedText)
+            divView.setBackgroundColor(withAlpha(col, if (enabled) 80 else 35))
+            refreshPresetChips()
+        }
 
         fun refreshEnabledUi() {
             onOffTv.text = if (enabled) "ON" else "OFF"
@@ -450,23 +578,7 @@ object AudioFxManager {
             for (s in bandSliders) s.activeEnabled = enabled
             bassSlider.activeEnabled = enabled
             virtSlider.activeEnabled = enabled
-            reverbValTv.setTextColor(if (enabled) ROSE else Color.parseColor("#888484"))
-        }
-
-        fun refreshPresetChips() {
-            for ((idx, tv) in presetButtons) {
-                val sel = (idx == selectedPreset)
-                tv.background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    if (sel) {
-                        setColor(if (enabled) ROSE else Color.parseColor("#5C5656"))
-                    } else {
-                        setColor(BG_DARK)
-                        setStroke(dp(1), BORDER_DIM)
-                    }
-                }
-                tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#F0EDED"))
-            }
+            applyThemeAccent(currentAccent)
         }
 
         fun syncBandSlidersFromLevels() {
@@ -477,12 +589,11 @@ object AudioFxManager {
             }
         }
 
-        toggleSwitch = PillSwitchView(act, enabled) { isOn ->
+        toggleSwitch = PillSwitchView(act, enabled, currentAccent, surfaceBg, trackOff, thumbOff) { isOn ->
             enabled = isOn
             savePrefs()
             applyAll()
             refreshEnabledUi()
-            refreshPresetChips()
         }
 
         topRow.addView(backTv)
@@ -512,12 +623,18 @@ object AudioFxManager {
             gravity = Gravity.CENTER_VERTICAL
         }
         for ((idx, name) in presetNames) {
+            val chipBg = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(surfaceBg)
+                setStroke(dp(1), borderDim)
+            }
             val chip = TextView(act).apply {
                 text = name
                 textSize = 14f
-                setTypeface(null, Typeface.NORMAL)
+                setTypeface(null, Typeface.BOLD)
                 setSingleLine(true)
                 gravity = Gravity.CENTER
+                background = chipBg
                 setPadding(dp(16), dp(7), dp(16), dp(7))
                 setOnClickListener {
                     if (!enabled) enabled = true
@@ -537,10 +654,9 @@ object AudioFxManager {
                     applyAll()
                     syncBandSlidersFromLevels()
                     refreshEnabledUi()
-                    refreshPresetChips()
                 }
             }
-            presetButtons.add(idx to chip)
+            presetItems.add(Triple(idx, chip, chipBg))
             presetRow.addView(chip, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -576,7 +692,7 @@ object AudioFxManager {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             val initFrac = (((bandLevels[b].toInt()) - minBandMb) / span).coerceIn(0f, 1f)
-            val slider = VerticalEqSlider(act, initFrac) { f ->
+            val slider = VerticalEqSlider(act, initFrac, currentAccent, trackOff, fillOff, thumbOff) { f ->
                 if (!enabled) enabled = true
                 selectedPreset = -1
                 val mb = (minBandMb + f * span).roundToInt().coerceIn(minBandMb, maxBandMb).toShort()
@@ -587,7 +703,6 @@ object AudioFxManager {
                 } catch (_: Exception) {}
                 savePrefs()
                 refreshEnabledUi()
-                refreshPresetChips()
             }
             bandSliders.add(slider)
             col.addView(slider, LinearLayout.LayoutParams(dp(44), dp(158)))
@@ -595,7 +710,7 @@ object AudioFxManager {
             val fTv = TextView(act).apply {
                 text = freqLabel
                 textSize = 12f
-                setTextColor(Color.parseColor("#E8E4E4"))
+                setTextColor(fgSecondary)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(8), 0, 0)
             }
@@ -616,19 +731,20 @@ object AudioFxManager {
         reverbRow.addView(TextView(act).apply {
             text = "Reverb"
             textSize = 15.5f
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
             setPadding(0, 0, dp(22), 0)
         })
         reverbValTv = TextView(act).apply {
             text = REVERB_NAMES.getOrElse(reverbIdx) { "None" }
             textSize = 15.5f
-            setTextColor(ROSE)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(currentAccent)
             setPadding(0, dp(4), dp(14), dp(4))
         }
         val arrowTv = TextView(act).apply {
             text = "\u25BC"
             textSize = 11f
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
             setPadding(dp(2), dp(4), dp(10), dp(4))
         }
         val reverbClick = View.OnClickListener {
@@ -641,7 +757,6 @@ object AudioFxManager {
                     savePrefs()
                     applyAll()
                     refreshEnabledUi()
-                    refreshPresetChips()
                     d2.dismiss()
                 }
                 .show()
@@ -652,9 +767,9 @@ object AudioFxManager {
         reverbRow.addView(arrowTv)
         root.addView(reverbRow)
 
-        // ---- Divider ----
-        val div = View(act).apply { setBackgroundColor(DIVIDER_COL) }
-        root.addView(div, LinearLayout.LayoutParams(
+        // ---- Theme-Matched Divider ----
+        divView = View(act).apply { setBackgroundColor(withAlpha(currentAccent, 70)) }
+        root.addView(divView, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
         ).apply { bottomMargin = dp(16) })
 
@@ -664,7 +779,6 @@ object AudioFxManager {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Left: BassBooster
         val bassCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         val bassHeader = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -673,17 +787,18 @@ object AudioFxManager {
         bassHeader.addView(TextView(act).apply {
             text = "BassBooster"
             textSize = 15f
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bassValTv = TextView(act).apply {
-            text = "${(bassStrength / 10)}%"
+            text = "${bassStrength / 10}%"
             textSize = 11.5f
-            setTextColor(ROSE)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(currentAccent)
         }
         bassHeader.addView(bassValTv)
         bassCol.addView(bassHeader)
 
-        bassSlider = HorizontalFxSlider(act, bassStrength / 1000f) { f ->
+        bassSlider = HorizontalFxSlider(act, bassStrength / 1000f, currentAccent, trackOff, fillOff, thumbOff) { f ->
             if (!enabled) enabled = true
             bassStrength = (f * 1000f).roundToInt().coerceIn(0, 1000)
             bassValTv.text = "${bassStrength / 10}%"
@@ -693,13 +808,11 @@ object AudioFxManager {
             } catch (_: Exception) {}
             savePrefs()
             refreshEnabledUi()
-            refreshPresetChips()
         }
         bassCol.addView(bassSlider, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(34)
         ).apply { topMargin = dp(6) })
 
-        // Right: Virtualizer
         val virtCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         val virtHeader = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -708,17 +821,18 @@ object AudioFxManager {
         virtHeader.addView(TextView(act).apply {
             text = "Virtualizer"
             textSize = 15f
-            setTextColor(Color.WHITE)
+            setTextColor(fgPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         virtValTv = TextView(act).apply {
-            text = "${(virtStrength / 10)}%"
+            text = "${virtStrength / 10}%"
             textSize = 11.5f
-            setTextColor(ROSE)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(currentAccent)
         }
         virtHeader.addView(virtValTv)
         virtCol.addView(virtHeader)
 
-        virtSlider = HorizontalFxSlider(act, virtStrength / 1000f) { f ->
+        virtSlider = HorizontalFxSlider(act, virtStrength / 1000f, currentAccent, trackOff, fillOff, thumbOff) { f ->
             if (!enabled) enabled = true
             virtStrength = (f * 1000f).roundToInt().coerceIn(0, 1000)
             virtValTv.text = "${virtStrength / 10}%"
@@ -728,7 +842,6 @@ object AudioFxManager {
             } catch (_: Exception) {}
             savePrefs()
             refreshEnabledUi()
-            refreshPresetChips()
         }
         virtCol.addView(virtSlider, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(34)
@@ -741,13 +854,30 @@ object AudioFxManager {
         root.addView(fxRow)
 
         refreshEnabledUi()
-        refreshPresetChips()
+
+        val rgbAnim: ValueAnimator? = if (isRgbTheme) {
+            ValueAnimator.ofArgb(
+                0xFF00E5FF.toInt(), 0xFF2979FF.toInt(), 0xFFD500F9.toInt(),
+                0xFFFF4081.toInt(), 0xFFFFEA00.toInt(), 0xFF00E676.toInt(), 0xFF00E5FF.toInt()
+            ).apply {
+                duration = 4200L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener { anim ->
+                    applyThemeAccent(anim.animatedValue as Int)
+                }
+            }
+        } else null
 
         val wrap = ScrollView(act).apply { addView(root) }
         val dialog = AlertDialog.Builder(act).setView(wrap).create()
         dlg = dialog
+        dialog.setOnDismissListener {
+            try { rgbAnim?.cancel() } catch (_: Exception) {}
+        }
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.show()
+        rgbAnim?.start()
         try {
             val lp = dialog.window?.attributes
             if (lp != null) {
