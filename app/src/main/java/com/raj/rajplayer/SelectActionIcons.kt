@@ -161,7 +161,64 @@ object SelectActionIcons {
                 when (kind) {
                     Kind.SHARE -> shareDrawable()
                     Kind.FAVORITE -> starDrawable()
-                    Kind.DELETE -> {
+                    Kind.DELETE -> trashDrawable()
+                }
+            )
+        }
+        box.addView(iv, LinearLayout.LayoutParams(dp(22), dp(22)))
+
+        val tv = TextView(ctx).apply {
+            text = labelText
+            textSize = 9.2f
+            setSingleLine(true)
+            gravity = Gravity.CENTER
+            setTextColor(labelColor)
+            alpha = 0.72f
+            setPadding(0, dp(2), 0, 0)
+        }
+        box.addView(tv)
+
+        val rgbColors = when (kind) {
+            Kind.SHARE -> intArrayOf(
+                0xFF00E5FF.toInt(), 0xFF2979FF.toInt(), 0xFFD500F9.toInt(),
+                0xFFFF4081.toInt(), 0xFFFFEA00.toInt(), 0xFF00E676.toInt(), 0xFF00E5FF.toInt()
+            )
+            Kind.FAVORITE -> intArrayOf(
+                0xFFFFEA00.toInt(), 0xFFFF9100.toInt(), 0xFFFF4081.toInt(),
+                0xFFD500F9.toInt(), 0xFF00E5FF.toInt(), 0xFF00E676.toInt(), 0xFFFFEA00.toInt()
+            )
+            Kind.DELETE -> intArrayOf(
+                0xFFFF1744.toInt(), 0xFFFF9100.toInt(), 0xFFFFEA00.toInt(),
+                0xFF00E676.toInt(), 0xFF00E5FF.toInt(), 0xFFD500F9.toInt(), 0xFFFF1744.toInt()
+            )
+        }
+
+        val rgbAnim = ValueAnimator.ofArgb(*rgbColors).apply {
+            duration = 2800L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                val c = it.animatedValue as Int
+                iv.setColorFilter(c, PorterDuff.Mode.SRC_IN)
+            }
+        }
+
+        val blinkAnim = ValueAnimator.ofFloat(1.0f, 0.36f).apply {
+            duration = 540L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { iv.alpha = it.animatedValue as Float }
+        }
+
+        val motionAnim: ValueAnimator? = when (kind) {
+            Kind.FAVORITE -> ValueAnimator.ofFloat(0f, 360f).apply {
+                duration = 3200L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener { iv.rotation = it.animatedValue as Float }
+            }
+            Kind.DELETE -> {
                 iv.cameraDistance = 8000f * d
                 ValueAnimator.ofFloat(0f, 360f).apply {
                     duration = 800L
