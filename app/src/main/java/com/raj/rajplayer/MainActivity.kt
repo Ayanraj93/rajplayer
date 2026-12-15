@@ -1003,13 +1003,23 @@ class MainActivity : Activity() {
     }
 
     private fun openNowPlaying() {
+        val openVideo = Engine.isVideo && (
+            !Prefs.audioModeSession(this) ||
+            (Prefs.videoBgPlay(this) && !Prefs.alwaysAudioMode(this))
+        )
+        if (openVideo) {
+            Prefs.setAudioModeSession(this, false)
+            AudioActivity.audioModeSession = false
+            Bg.restoreVideo()
+        }
         val cls: Class<*> =
-            if (Prefs.audioModeSession(this)) AudioActivity::class.java
-            else if (Engine.isVideo) Orient.videoClass(this, Engine.items.getOrNull(Engine.idx))
+            if (openVideo) Orient.videoClass(this, Engine.items.getOrNull(Engine.idx))
             else AudioActivity::class.java
         val i = Intent(this, cls)
         i.data = Engine.items.getOrNull(Engine.idx)
         i.putExtra("cont", true)
+        if (openVideo) i.putExtra("returnToVideo", true)
+        else if (Engine.isVideo) i.putExtra("fromVideo", true)
         i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         startActivity(i)
     }
@@ -2551,15 +2561,18 @@ class MainActivity : Activity() {
         toggle(root, "Show Mini-Player Bar (Main Screen)", Prefs.showMiniBar(this), ac) {
             Prefs.setShowMiniBar(this, !Prefs.showMiniBar(this))
         }
-        toggle(root, "Background Audio (Audio Mode / Music)", Prefs.bgAudio(this), ac) {
+        toggle(root, "Background Audio (Audio Mode Icon)", Prefs.bgAudio(this), ac) {
             Prefs.setBgAudio(this, !Prefs.bgAudio(this))
             Engine.bgAudio = Prefs.bgAudio(this)
+        }
+        toggle(root, "Always Audio Mode Play (On Back)", Prefs.alwaysAudioMode(this), ac) {
+            Prefs.setAlwaysAudioMode(this, !Prefs.alwaysAudioMode(this))
         }
         toggle(root, "Audio Player Resume (OFF = Always 0:00)", Prefs.audioResume(this), ac) {
             Prefs.setAudioResume(this, !Prefs.audioResume(this))
         }
         root.addView(label(
-            "Audio Mode and Music Player notifications stay active as before. Turning Video Background Play OFF pauses normal videos when returning to the main list.",
+            "Background Audio ON shows the Headphone (Audio Mode) icon in Video Player; OFF hides it. Always Audio Mode Play switches videos to Audio Mode on Back. Video Background Play keeps video running and tapping the Mini-Player opens Video directly.",
             12f, tc
         ))
 
