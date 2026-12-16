@@ -59,7 +59,7 @@ class AudioActivity : Activity() {
     private lateinit var rootView: FrameLayout
     private lateinit var gearButton: TextView
     private lateinit var topBarView: LinearLayout
-    private lateinit var playCircle: GradientDrawable
+    private lateinit var playCircle: HeartDrawable
     private var gearAnimator: ValueAnimator? = null
     private var settingsGearMotion: GearMotion? = null
     private var backgroundTitleView: TextView? = null
@@ -435,13 +435,18 @@ class AudioActivity : Activity() {
         }
         tr.addView(shufBtn)
         tr.addView(ib("\u23EE", 30f, ic) { Engine.prev(this) })
-        playBtn = ib("\u23F8", 30f, contrast(ac)) { Engine.toggle(this) }
-        playCircle = GradientDrawable()
-        playCircle.shape = GradientDrawable.OVAL
-        playCircle.setColor(ac)
+        playBtn = ib("\u23F8", 26f, contrast(ac)) {
+            playBtn.animate().cancel()
+            playBtn.animate().scaleX(1.14f).scaleY(1.14f).setDuration(90L).withEndAction {
+                playBtn.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+            }.start()
+            Engine.toggle(this)
+        }
+        playCircle = HeartDrawable(ac, resources.displayMetrics.density)
         playBtn.background = playCircle
-        val plp = LinearLayout.LayoutParams(dp(72), dp(72))
-        plp.setMargins(dp(12), 0, dp(12), 0)
+        playBtn.setPadding(0, 0, 0, dp(6))
+        val plp = LinearLayout.LayoutParams(dp(82), dp(76))
+        plp.setMargins(dp(10), 0, dp(10), 0)
         tr.addView(playBtn, plp)
         tr.addView(ib("\u23ED", 30f, ic) { Engine.next(this) })
         tr.addView(repBtn)

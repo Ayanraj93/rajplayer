@@ -177,7 +177,12 @@ open class PlayerActivity : Activity() {
     private var scaleIdx = 0
 
     private val hideRun = Runnable { hideControls() }
-    private val hideMsg = Runnable { msgTv.visibility = View.GONE }
+    private var msgRgbAnimator: ValueAnimator? = null
+    private var msgPillBg: GradientDrawable? = null
+    private val hideMsg = Runnable {
+        stopMsgRgbAnim()
+        msgTv.visibility = View.GONE
+    }
     private val rateRun = Runnable { applyRate() }
 
     private val lis = object : Engine.Listener {
@@ -419,10 +424,67 @@ open class PlayerActivity : Activity() {
         hideBars()
     }
 
+    private fun ensureMsgPill(): GradientDrawable {
+        return msgPillBg ?: GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(18).toFloat()
+            setColor(0xDC0B0F18.toInt())
+            setStroke(dp(2), 0xCCFFFFFF.toInt())
+        }.also { msgPillBg = it }
+    }
+
+    private fun stopMsgRgbAnim() {
+        msgRgbAnimator?.cancel()
+        msgRgbAnimator = null
+    }
+
     private fun showMsg(s: String, color: Int = Color.WHITE) {
+        stopMsgRgbAnim()
+        val pill = ensureMsgPill()
+        pill.setColor(0xDE0A0E17.toInt())
+        val strokeCol = Color.argb(220, Color.red(color), Color.green(color), Color.blue(color))
+        pill.setStroke(dp(2), strokeCol)
+        msgTv.background = pill
         msgTv.text = s
         msgTv.setTextColor(color)
+        msgTv.alpha = 1f
+        msgTv.setShadowLayer(6f, 0f, 2f, Color.BLACK)
         msgTv.visibility = View.VISIBLE
+        ui.removeCallbacks(hideMsg)
+        ui.postDelayed(hideMsg, 900)
+    }
+
+    private fun showRgbGlowMsg(s: String) {
+        val pill = ensureMsgPill()
+        pill.setColor(0xD80A0E17.toInt())
+        msgTv.background = pill
+        msgTv.text = s
+        msgTv.alpha = 1f
+        msgTv.visibility = View.VISIBLE
+        if (msgRgbAnimator?.isRunning != true) {
+            msgRgbAnimator?.cancel()
+            msgRgbAnimator = ValueAnimator.ofArgb(
+                0xFFFF1744.toInt(),
+                0xFFFF9100.toInt(),
+                0xFFFFEA00.toInt(),
+                0xFF00E676.toInt(),
+                0xFF00E5FF.toInt(),
+                0xFF448AFF.toInt(),
+                0xFFE040FB.toInt(),
+                0xFFFF1744.toInt()
+            ).apply {
+                duration = 3200L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { anim ->
+                    val c = anim.animatedValue as Int
+                    msgTv.setTextColor(c)
+                    msgTv.setShadowLayer(14f, 0f, 0f, c)
+                    pill.setStroke(dp(2), c)
+                }
+                start()
+            }
+        }
         ui.removeCallbacks(hideMsg)
         ui.postDelayed(hideMsg, 900)
     }
@@ -448,6 +510,7 @@ open class PlayerActivity : Activity() {
 
     private fun stopControlAnimations() {
         controlAnimsRunning = false
+        stopMsgRgbAnim()
         stopTopIconGlow()
         stopHeadphoneAnimations()
         playerGearMotion?.stop()
@@ -1274,6 +1337,7 @@ open class PlayerActivity : Activity() {
         }
         gMode = 0
         ui.removeCallbacks(hideMsg)
+        stopMsgRgbAnim()
         msgTv.visibility = View.GONE
     }
 
@@ -1369,18 +1433,18 @@ open class PlayerActivity : Activity() {
                 if (gMode == 3) {
                     val len = Math.max(0L, mp.getLength())
                     seekTarget = (seekTarget - (dx * 100f).toLong()).coerceIn(0L, len)
-                    showMsg(fmt(seekTarget) + " / " + fmt(len), 0xFFFF4081.toInt())
+                    showMsg(fmt(seekTarget) + " / " + fmt(len), 0xFFFF66A3.toInt())
                 } else if (gMode == 1) {
                     brightCur = (brightCur + dy / hgt * 1.5f).coerceIn(0.02f, 1f)
                     val lp = window.attributes
                     lp.screenBrightness = brightCur
                     window.attributes = lp
-                    showMsg("Brightness " + Math.round(brightCur * 100) + "%")
+                    showRgbGlowMsg("Brightness " + Math.round(brightCur * 100) + "%")
                 } else if (gMode == 2) {
                     volCur = (volCur + dy / hgt * 1.5f).coerceIn(0f, 1f)
                     val mx = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                     audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(volCur * mx), 0)
-                    showMsg("Volume " + Math.round(volCur * 100) + "%")
+                    showRgbGlowMsg("Volume " + Math.round(volCur * 100) + "%")
                 }
                 return true
             }
@@ -1503,13 +1567,14 @@ open class PlayerActivity : Activity() {
         root.addView(touchView, FrameLayout.LayoutParams(MP, MP))
 
         msgTv = TextView(this)
-        msgTv.textSize = 21f
+        msgTv.textSize = 20f
         msgTv.setTypeface(null, android.graphics.Typeface.BOLD)
-        msgTv.setTextColor(0xFFFF4081.toInt())
-        msgTv.background = null
-        msgTv.elevation = 0f
-        msgTv.setShadowLayer(0f, 0f, 0f, 0)
-        msgTv.setPadding(dp(20), dp(10), dp(20), dp(10))
+        msgTv.setTextColor(0xFFFF66A3.toInt())
+        msgTv.gravity = Gravity.CENTER
+        msgTv.background = ensureMsgPill()
+        msgTv.elevation = dp(8).toFloat()
+        msgTv.setShadowLayer(6f, 0f, 2f, Color.BLACK)
+        msgTv.setPadding(dp(22), dp(10), dp(22), dp(10))
         msgTv.visibility = View.GONE
         root.addView(msgTv, FrameLayout.LayoutParams(WC, WC, Gravity.CENTER))
 
@@ -1518,10 +1583,7 @@ open class PlayerActivity : Activity() {
         topBar.gravity = Gravity.CENTER_VERTICAL
         topBar.setBackgroundColor(Color.TRANSPARENT)
         topBar.setPadding(dp(20), dp(8), dp(20), dp(8))
-        topBar.addView(ib("\u2190", 22f) {
-            stopVideoImmediatelyIfNeeded()
-            finish()
-        })
+        topBar.addView(ib("\u2190", 22f) { onBackPressed() })
         titleTv = TextView(this)
         titleTv.setTextColor(txtCol)
         titleTv.textSize = 15f
@@ -1637,14 +1699,19 @@ open class PlayerActivity : Activity() {
             seekBy((-Prefs.seekSec(this) * 1000).toLong())
             showControls()
         })
-        playBtn = ib("\u23F8", 24f) { togglePlay() }
-        val circle = GradientDrawable()
-        circle.shape = GradientDrawable.OVAL
-        circle.setColor(ac)
+        playBtn = ib("\u23F8", 21f) {
+            playBtn.animate().cancel()
+            playBtn.animate().scaleX(1.14f).scaleY(1.14f).setDuration(90L).withEndAction {
+                playBtn.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+            }.start()
+            togglePlay()
+        }
+        val circle = HeartDrawable(ac, resources.displayMetrics.density)
         playBtn.background = circle
         playBtn.setTextColor(contrast(ac))
-        val plp = LinearLayout.LayoutParams(dp(54), dp(54))
-        plp.setMargins(dp(12), 0, dp(12), 0)
+        playBtn.setPadding(0, 0, 0, dp(5))
+        val plp = LinearLayout.LayoutParams(dp(64), dp(60))
+        plp.setMargins(dp(10), 0, dp(10), 0)
         trRow.addView(playBtn, plp)
         trRow.addView(ib("+" + Prefs.seekSec(this) + "s", 15f) {
             seekBy((Prefs.seekSec(this) * 1000).toLong())
@@ -1920,13 +1987,18 @@ open class PlayerActivity : Activity() {
         audioModeRepBtn = aRep
         transport.addView(aShuf)
         transport.addView(aib("\u23EE", 30f, aIc) { Engine.prev(this) })
-        audioModePlayBtn = aib("\u23F8", 30f, contrast(aAc)) { Engine.toggle(this) }
-        val playCircle = GradientDrawable()
-        playCircle.shape = GradientDrawable.OVAL
-        playCircle.setColor(aAc)
+        audioModePlayBtn = aib("\u23F8", 26f, contrast(aAc)) {
+            audioModePlayBtn.animate().cancel()
+            audioModePlayBtn.animate().scaleX(1.14f).scaleY(1.14f).setDuration(90L).withEndAction {
+                audioModePlayBtn.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+            }.start()
+            Engine.toggle(this)
+        }
+        val playCircle = HeartDrawable(aAc, resources.displayMetrics.density)
         audioModePlayBtn.background = playCircle
-        val audioPlayLp = LinearLayout.LayoutParams(dp(72), dp(72))
-        audioPlayLp.setMargins(dp(12), 0, dp(12), 0)
+        audioModePlayBtn.setPadding(0, 0, 0, dp(6))
+        val audioPlayLp = LinearLayout.LayoutParams(dp(82), dp(76))
+        audioPlayLp.setMargins(dp(10), 0, dp(10), 0)
         transport.addView(audioModePlayBtn, audioPlayLp)
         transport.addView(aib("\u23ED", 30f, aIc) { Engine.next(this) })
         transport.addView(aRep)
@@ -2126,6 +2198,7 @@ open class PlayerActivity : Activity() {
     override fun onPause() {
         if (!LaunchPassLock.isUnlocked(this)) { super.onPause(); return }
         Engine.playerForeground = false
+        stopMsgRgbAnim()
         stopControlAnimations()
         super.onPause()
         Engine.saveProgress()
