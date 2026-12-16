@@ -435,11 +435,6 @@ open class PlayerActivity : Activity() {
         hideBars()
     }
 
-private fun stopMsgRgbAnim() {
-        msgRgbAnimator?.cancel()
-        msgRgbAnimator = null
-    }
-
     private fun stopMsgRgbAnim() {
         msgRgbAnimator?.cancel()
         msgRgbAnimator = null
