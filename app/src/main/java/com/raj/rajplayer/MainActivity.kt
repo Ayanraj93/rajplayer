@@ -1003,24 +1003,21 @@ class MainActivity : Activity() {
     }
 
     private fun openNowPlaying() {
-        val openVideo = Engine.isVideo && (
-            !Prefs.audioModeSession(this) ||
-            (Prefs.videoBgPlay(this) && !Prefs.alwaysAudioMode(this))
-        )
+        val inAudioMode = Prefs.audioModeSession(this) || AudioActivity.audioModeSession
+        val openVideo = Engine.isVideo && !inAudioMode
+        val curUri = Engine.items.getOrNull(Engine.idx)
         if (openVideo) {
-            Prefs.setAudioModeSession(this, false)
-            AudioActivity.audioModeSession = false
             Bg.restoreVideo()
         }
         val cls: Class<*> =
-            if (openVideo) Orient.videoClass(this, Engine.items.getOrNull(Engine.idx))
+            if (openVideo) Orient.videoClass(this, curUri)
             else AudioActivity::class.java
         val i = Intent(this, cls)
-        i.data = Engine.items.getOrNull(Engine.idx)
+        i.data = curUri
         i.putExtra("cont", true)
         if (openVideo) i.putExtra("returnToVideo", true)
         else if (Engine.isVideo) i.putExtra("fromVideo", true)
-        i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         startActivity(i)
     }
 

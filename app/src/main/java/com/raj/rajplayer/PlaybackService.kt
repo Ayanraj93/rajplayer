@@ -149,16 +149,25 @@ class PlaybackService : Service() {
 
     private fun openPi(): PendingIntent {
         val isVideo = Engine.isVideo
-        if (isVideo) {
-            try { Prefs.setAudioModeSession(this, true) } catch (_: Exception) { }
+        val inAudioMode = Prefs.audioModeSession(this) || AudioActivity.audioModeSession
+        val openVideo = isVideo && !inAudioMode
+        val curUri = Engine.items.getOrNull(Engine.idx)
+        val targetCls: Class<*> = if (openVideo) {
+            Orient.videoClass(this, curUri)
+        } else {
+            AudioActivity::class.java
         }
-        val i = Intent(this, AudioActivity::class.java)
-        i.data = Engine.items.getOrNull(Engine.idx)
+        val i = Intent(this, targetCls)
+        i.data = curUri
         i.putExtra("cont", true)
-        i.putExtra("fromVideo", isVideo)
-        i.putExtra("returnToVideo", isVideo)
+        if (openVideo) {
+            i.putExtra("returnToVideo", true)
+        } else if (isVideo) {
+            i.putExtra("fromVideo", true)
+        }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(this, 1, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val reqCode = if (openVideo) 101 else 102
+        return PendingIntent.getActivity(this, reqCode, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     private fun act(icon: Int, title: String, action: String): Notification.Action {
