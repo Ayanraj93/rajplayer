@@ -355,12 +355,10 @@ object PerfBoost {
             }
             if (sameRes.isEmpty()) return
 
-            val wantPeak = activeUi || isAv1 || (is4k && videoFps >= 50f)
+            // Keep display refresh rate rock-steady during video playback (never bounce 60Hz <-> 120Hz on tap/controls)
+            val wantPeak = if (playbackActive) (isAv1 || is4k) else activeUi
             val chosen = if (wantPeak) {
                 sameRes.maxByOrNull { it.refreshRate }
-            } else if (is4k) {
-                sameRes.filter { it.refreshRate >= 59f }.minByOrNull { it.refreshRate }
-                    ?: sameRes.maxByOrNull { it.refreshRate }
             } else {
                 null
             }

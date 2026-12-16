@@ -127,11 +127,20 @@ open class PlayerActivity : Activity() {
     private val controlRgbTargets = ArrayList<(Int) -> Unit>()
     private val controlRgbTick = object : Runnable {
         override fun run() {
-            if (controlRgbTargets.isNotEmpty()) {
-                val c = Theme.rgbNow(0f)
-                controlRgbTargets.forEach { it(c) }
-                ui.postDelayed(this, 70L)
+            if (!controlAnimsRunning) return
+            val c = Theme.rgbNow(0f)
+            if (!audioMode) {
+                if (!locked) {
+                    controlRgbTargets.forEach { it(c) }
+                    infoButtonView?.let { if (it.visibility == View.VISIBLE) it.setTextColor(c) }
+                    rotateButtonView?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
+                    headphoneButton?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
+                }
+                if (::lockBtn.isInitialized && lockBtn.visibility == View.VISIBLE) {
+                    lockBtn.setColorFilter(c)
+                }
             }
+            ui.postDelayed(this, 130L)
         }
     }
     private var atomic: AtomicView? = null
@@ -196,26 +205,23 @@ open class PlayerActivity : Activity() {
             if (p != null) {
                 val len = p.getLength()
                 val t = p.getTime()
-                if (len > 0) {
-                    if (!userSeeking) {
-                        seek.max = len.toInt()
-                        seek.progress = t.toInt()
-                    }
-                    durTv.text = fmt(len)
-                }
                 if (abA >= 0 && abB > abA && t >= abB) seekTo(abA)
-                if (!userSeeking) curTv.text = fmt(t)
-                playBtn.text = if (p.isPlaying) "\u23F8" else "\u25B6"
+                if (controlsVisible() && !audioMode) {
+                    syncSeekUiNow()
+                }
                 if (lastPlayingState != p.isPlaying) {
                     lastPlayingState = p.isPlaying
                     applyPlaybackUi(p.isPlaying)
                 }
-                if (::audioModeSeek.isInitialized) {
-                    if (!userSeeking && audioMode) {
-                        audioModeSeek.max = len.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                        audioModeSeek.progress = t.toInt()
+                if (audioMode && ::audioModeSeek.isInitialized) {
+                    if (!userSeeking && len > 0) {
+                        val lenInt = len.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        if (audioModeSeek.max != lenInt) audioModeSeek.max = lenInt
+                        val tInt = t.coerceIn(0L, lenInt.toLong()).toInt()
+                        if (audioModeSeek.progress != tInt) audioModeSeek.progress = tInt
                     }
-                    audioModePlayBtn.text = if (p.isPlaying) "\u23F8" else "\u25B6"
+                    val playStr = if (p.isPlaying) "\u23F8" else "\u25B6"
+                    if (audioModePlayBtn.text.toString() != playStr) audioModePlayBtn.text = playStr
                 }
                 // Media3 handles late-frame dropping against its playback clock. Do not
                 // infer decoder failure from wall-clock position deltas or reload on a seek.
@@ -253,7 +259,7 @@ open class PlayerActivity : Activity() {
         t.gravity = Gravity.CENTER
         t.setPadding(dp(10), dp(8), dp(10), dp(8))
         t.setOnClickListener { f(t) }
-        controlRgbTargets.add { c -> t.setTextColor(c) }
+        controlRgbTargets.add { c -> if (t.isShown) t.setTextColor(c) }
         return t
     }
 
@@ -267,34 +273,17 @@ open class PlayerActivity : Activity() {
 
     private fun startHeadphoneAnimations() {
         val icon = headphoneButton ?: return
+        headphoneRgbAnimator?.cancel()
+        headphoneRgbAnimator = null
+        headphoneBlinkAnimator?.cancel()
+        headphoneBlinkAnimator = null
         if (!Prefs.bgAudio(this) || icon.visibility != View.VISIBLE) {
-            stopHeadphoneAnimations()
+            icon.alpha = 1f
+            icon.clearColorFilter()
             return
         }
-        headphoneRgbAnimator?.cancel()
-        headphoneBlinkAnimator?.cancel()
-
-        headphoneRgbAnimator = ValueAnimator.ofArgb(
-            Color.RED, Color.MAGENTA, Color.BLUE,
-            Color.CYAN, Color.GREEN, Color.YELLOW, Color.RED
-        ).apply {
-            duration = 4200L
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener {
-                icon.setColorFilter(it.animatedValue as Int)
-            }
-            start()
-        }
-
-        headphoneBlinkAnimator = ValueAnimator.ofFloat(0.82f, 1f).apply {
-            duration = 1100L
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            addUpdateListener {
-                icon.alpha = it.animatedValue as Float
-            }
-            start()
-        }
+        icon.alpha = 1f
+        icon.setColorFilter(Theme.rgbNow(0f))
     }
 
     private fun stopHeadphoneAnimations() {
@@ -343,41 +332,20 @@ open class PlayerActivity : Activity() {
 
     private fun startTopIconGlow() {
         stopTopIconGlow()
+        val c = Theme.rgbNow(0f)
         infoButtonView?.let {
-            infoGlowAnimator = makeInfoRgbAnimation(it).also { a -> a.start() }
+            it.alpha = 1f
+            it.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            it.setTextColor(c)
         }
-        rotateButtonView?.let { view ->
-            view.rotation = 0f
-            view.alpha = 1f
-            rotateGlowAnimator = ValueAnimator.ofArgb(
-                Color.RED, Color.MAGENTA, Color.BLUE,
-                Color.CYAN, Color.GREEN, Color.YELLOW, Color.RED
-            ).apply {
-                duration = 4200L
-                repeatCount = ValueAnimator.INFINITE
-                interpolator = LinearInterpolator()
-                addUpdateListener { view.setColorFilter(it.animatedValue as Int) }
-                start()
-            }
+        rotateButtonView?.let {
+            it.rotation = 0f
+            it.alpha = 1f
+            it.setColorFilter(c)
         }
         if (::lockBtn.isInitialized) {
-            lockRgbAnimator = ValueAnimator.ofArgb(
-                Color.RED, Color.MAGENTA, Color.BLUE,
-                Color.CYAN, Color.GREEN, Color.YELLOW, Color.RED
-            ).apply {
-                duration = 4200L
-                repeatCount = ValueAnimator.INFINITE
-                interpolator = LinearInterpolator()
-                addUpdateListener { lockBtn.setColorFilter(it.animatedValue as Int) }
-                start()
-            }
-            lockBlinkAnimator = ValueAnimator.ofFloat(0.35f, 1f).apply {
-                duration = 900L
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                addUpdateListener { lockBtn.alpha = it.animatedValue as Float }
-                start()
-            }
+            lockBtn.alpha = 1f
+            lockBtn.setColorFilter(c)
         }
     }
 
@@ -463,6 +431,7 @@ open class PlayerActivity : Activity() {
         msgTv.visibility = View.VISIBLE
         if (msgRgbAnimator?.isRunning != true) {
             msgRgbAnimator?.cancel()
+            var lastOsdMs = 0L
             msgRgbAnimator = ValueAnimator.ofArgb(
                 0xFFFF1744.toInt(),
                 0xFFFF9100.toInt(),
@@ -477,6 +446,9 @@ open class PlayerActivity : Activity() {
                 repeatCount = ValueAnimator.INFINITE
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener { anim ->
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastOsdMs < 80L) return@addUpdateListener
+                    lastOsdMs = now
                     val c = anim.animatedValue as Int
                     msgTv.setTextColor(c)
                     (msgTv as? OsdTextView)?.setGlow(14f, c) ?: msgTv.setShadowLayer(14f, 0f, 0f, c)
@@ -494,17 +466,57 @@ open class PlayerActivity : Activity() {
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
     }
 
+    private fun hideBarsIfNeeded() {
+        @Suppress("DEPRECATION")
+        val flags = window.decorView.systemUiVisibility
+        if (systemBarsVisible || (flags and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
+            hideBars()
+        }
+    }
+
+    private fun syncSeekUiNow() {
+        val p = Engine.mp ?: return
+        val len = p.getLength()
+        val t = p.getTime()
+        if (len > 0) {
+            val lenInt = len.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (!userSeeking) {
+                if (seek.max != lenInt) seek.max = lenInt
+                val tInt = t.coerceIn(0L, lenInt.toLong()).toInt()
+                if (seek.progress != tInt) seek.progress = tInt
+            }
+            val durStr = fmt(len)
+            if (durTv.text.toString() != durStr) durTv.text = durStr
+        }
+        if (!userSeeking) {
+            val curStr = fmt(t)
+            if (curTv.text.toString() != curStr) curTv.text = curStr
+        }
+        val playStr = if (p.isPlaying) "\u23F8" else "\u25B6"
+        if (playBtn.text.toString() != playStr) playBtn.text = playStr
+    }
+
     private fun startControlAnimations() {
-        if (controlAnimsRunning) return
+        if (controlAnimsRunning) {
+            if (!audioMode && !locked && playerGearMotion == null) {
+                playerGearMotion = playerSettingsGear?.let { GearMotion(it).also { motion -> motion.start() } }
+            }
+            return
+        }
         controlAnimsRunning = true
         ui.removeCallbacks(controlRgbTick)
-        if (controlRgbTargets.isNotEmpty()) ui.post(controlRgbTick)
-        playerGearMotion?.stop()
-        audioGearMotion?.stop()
-        playerGearMotion = playerSettingsGear?.let { GearMotion(it).also { motion -> motion.start() } }
-        audioGearMotion = audioSettingsGear?.let { GearMotion(it).also { motion -> motion.start() } }
         startHeadphoneAnimations()
         startTopIconGlow()
+        ui.post(controlRgbTick)
+        playerGearMotion?.stop()
+        playerGearMotion = null
+        audioGearMotion?.stop()
+        audioGearMotion = null
+        if (audioMode) {
+            audioGearMotion = audioSettingsGear?.let { GearMotion(it).also { motion -> motion.start() } }
+        } else if (!locked) {
+            playerGearMotion = playerSettingsGear?.let { GearMotion(it).also { motion -> motion.start() } }
+        }
     }
 
     private fun stopControlAnimations() {
@@ -520,13 +532,14 @@ open class PlayerActivity : Activity() {
     }
 
     private fun showPausedControls() {
-        hideBars()
+        hideBarsIfNeeded()
         if (locked) {
             lockBtn.visibility = View.VISIBLE
         } else {
             topBar.visibility = View.VISIBLE
             controls.visibility = View.VISIBLE
             lockBtn.visibility = View.VISIBLE
+            syncSeekUiNow()
         }
         startControlAnimations()
         PerfBoost.setControlsVisible(this, true)
@@ -538,21 +551,23 @@ open class PlayerActivity : Activity() {
             showPausedControls()
             return
         }
-        hideBars()
+        hideBarsIfNeeded()
         if (locked) {
             lockBtn.visibility = View.VISIBLE
         } else {
             topBar.visibility = View.VISIBLE
             controls.visibility = View.VISIBLE
             lockBtn.visibility = View.VISIBLE
+            syncSeekUiNow()
         }
         startControlAnimations()
+        PerfBoost.setControlsVisible(this, true)
         ui.removeCallbacks(hideRun)
         ui.postDelayed(hideRun, 5000L)
     }
 
     private fun hideControls() {
-        hideBars()
+        hideBarsIfNeeded()
         topBar.visibility = View.GONE
         controls.visibility = View.GONE
         lockBtn.visibility = View.GONE

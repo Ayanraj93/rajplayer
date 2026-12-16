@@ -2,27 +2,27 @@ package com.raj.rajplayer
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.view.View
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 
 class GearMotion(private val view: View) {
-    private var rotationAnimator: ValueAnimator? = null
+    private var rotationAnimator: ObjectAnimator? = null
     private var colorAnimator: ValueAnimator? = null
-    private var pulseAnimator: ValueAnimator? = null
     private var stopped = true
     private var generation = 0
 
     fun start() {
         stopped = false
+        view.alpha = 1f
         startSlowRotation()
         startRgb()
-        startPulse()
     }
 
     fun tap() {
@@ -31,12 +31,9 @@ class GearMotion(private val view: View) {
         val token = generation
         rotationAnimator?.cancel()
         val startAngle = view.rotation
-        rotationAnimator = ValueAnimator.ofFloat(startAngle, startAngle + 360f).apply {
+        rotationAnimator = ObjectAnimator.ofFloat(view, View.ROTATION, startAngle, startAngle + 360f).apply {
             duration = 650L
             interpolator = LinearInterpolator()
-            addUpdateListener {
-                if (!stopped && token == generation) view.rotation = it.animatedValue as Float
-            }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (!stopped && token == generation) startSlowRotation()
@@ -48,16 +45,12 @@ class GearMotion(private val view: View) {
 
     private fun startSlowRotation() {
         generation++
-        val token = generation
         rotationAnimator?.cancel()
         val startAngle = view.rotation
-        rotationAnimator = ValueAnimator.ofFloat(startAngle, startAngle + 360f).apply {
+        rotationAnimator = ObjectAnimator.ofFloat(view, View.ROTATION, startAngle, startAngle + 360f).apply {
             duration = 5000L
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
-            addUpdateListener {
-                if (!stopped && token == generation) view.rotation = it.animatedValue as Float
-            }
             start()
         }
     }
@@ -70,6 +63,8 @@ class GearMotion(private val view: View) {
                 shape = GradientDrawable.OVAL
             }.also { view.background = it }
         } else null
+        var lastUpdateMs = 0L
+        colorAnimator?.cancel()
         colorAnimator = ValueAnimator.ofArgb(
             Color.RED, Color.MAGENTA, Color.BLUE, Color.CYAN,
             Color.GREEN, Color.YELLOW, Color.RED
@@ -78,7 +73,10 @@ class GearMotion(private val view: View) {
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener {
-                if (stopped) return@addUpdateListener
+                if (stopped || !view.isShown) return@addUpdateListener
+                val now = SystemClock.uptimeMillis()
+                if (now - lastUpdateMs < 150L) return@addUpdateListener
+                lastUpdateMs = now
                 val c = it.animatedValue as Int
                 if (view is ImageView) {
                     view.setColorFilter(c)
@@ -86,21 +84,7 @@ class GearMotion(private val view: View) {
                     ringBg?.setStroke(strokePx, c)
                 } else if (view is TextView) {
                     view.setTextColor(c)
-                    view.setShadowLayer(7f * density, 0f, 0f, c)
                 }
-            }
-            start()
-        }
-    }
-
-    private fun startPulse() {
-        pulseAnimator = ValueAnimator.ofFloat(0.86f, 1f).apply {
-            duration = 1100L
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            interpolator = AccelerateDecelerateInterpolator()
-            addUpdateListener {
-                if (!stopped) view.alpha = it.animatedValue as Float
             }
             start()
         }
@@ -113,8 +97,6 @@ class GearMotion(private val view: View) {
         rotationAnimator = null
         colorAnimator?.cancel()
         colorAnimator = null
-        pulseAnimator?.cancel()
-        pulseAnimator = null
         view.alpha = 1f
         if (view is ImageView) {
             view.clearColorFilter()
