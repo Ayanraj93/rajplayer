@@ -34,6 +34,50 @@ object VideoInfo {
     fun cached(u: Uri): Info? = cache[u.toString()]
 
     // ---------- labels ----------
+    fun classifyDecoder(decoderName: String?): String {
+        val d = (decoderName ?: "").trim()
+        if (d.isEmpty()) return "Auto"
+        val low = d.lowercase()
+        val isSw = low.startsWith("c2.android.") ||
+            low.startsWith("omx.google.") ||
+            low.contains("dav1d") ||
+            low.contains("ffmpeg") ||
+            low.contains(".sw.") ||
+            low.endsWith(".sw")
+        return if (isSw) "SW" else "HW"
+    }
+
+    fun shortDecoderName(decoderName: String?): String {
+        val d = (decoderName ?: "").trim()
+        if (d.isEmpty()) return "MediaCodec"
+        return d
+            .removePrefix("c2.android.")
+            .removePrefix("c2.")
+            .removePrefix("OMX.google.")
+            .removePrefix("OMX.")
+            .removeSuffix(".low_latency")
+            .removeSuffix(".secure")
+            .removeSuffix(".decoder")
+            .ifEmpty { d }
+    }
+
+    fun formatLiveTelemetry(
+        decoderName: String?,
+        fps: Float,
+        droppedFrames: Long,
+        compact: Boolean = false
+    ): String {
+        val decRaw = (decoderName ?: "").trim().ifEmpty { "MediaCodec" }
+        val mode = classifyDecoder(decRaw)
+        val fpsStr = if (fps > 0.5f) String.format(java.util.Locale.US, "%.1f", fps) else "--"
+        val drops = if (droppedFrames < 0L) 0L else droppedFrames
+        return if (compact) {
+            "[$mode] ${shortDecoderName(decRaw)} \u2022 $fpsStr fps \u2022 Drop: $drops"
+        } else {
+            "Decoder: $decRaw ($mode)\nLive FPS: $fpsStr fps\nDropped frames: $drops"
+        }
+    }
+
     fun resLabel(w: Int, h: Int): String {
         val s = Math.min(w, h)
         val l = Math.max(w, h)
@@ -301,6 +345,15 @@ object VideoInfo {
         }
         if (type != null) sb.append("Type: ").append(type).append("\n")
         if (meta.third > 0) sb.append("Added: ").append(DateFormat.getDateTimeInstance().format(Date(meta.third * 1000))).append("\n")
+        if (Engine.active && Engine.items.getOrNull(Engine.idx) == u) {
+            val activeDec = Engine.videoDecoderName
+            val activeFps = if (Engine.liveRenderedFps > 0.5f) Engine.liveRenderedFps else Engine.liveSourceFps
+            val dropsNow = Engine.droppedFrames
+            if (!activeDec.isNullOrBlank() || activeFps > 0f || dropsNow > 0L) {
+                sb.append("\n")
+                sb.append(formatLiveTelemetry(activeDec, activeFps, dropsNow, compact = false)).append("\n")
+            }
+        }
         if (i.w == 0 && i.aMime.isEmpty()) sb.append("\n(Detailed info is not available for this source)")
         return sb.toString().trim()
     }

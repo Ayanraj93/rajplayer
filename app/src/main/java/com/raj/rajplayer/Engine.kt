@@ -43,6 +43,11 @@ object Engine {
     var bgAudio = false
     var listener: Listener? = null
     @Volatile var droppedFrames: Long = 0L
+    @Volatile var liveRenderedFps: Float = 0f
+    @Volatile var liveSourceFps: Float = 0f
+    @Volatile var liveIsSwDecoder: Boolean = false
+    private var fpsWinStartMs: Long = 0L
+    private var fpsWinFrames: Int = 0
         private set
     @Volatile var renderedFrames: Long = 0L
         private set
@@ -200,6 +205,7 @@ object Engine {
                         for (i in 0 until g.length) {
                             if (g.isTrackSelected(i)) {
                                 val f = g.getTrackFormat(i)
+                                if (f.frameRate > 0f) liveSourceFps = f.frameRate
                                 PerfBoost.updateVideoProfile(f.width, f.height, f.sampleMimeType, f.codecs, f.frameRate, videoDecoderName)
                                 return
                             }
@@ -369,10 +375,25 @@ object Engine {
         })
         exo.addAnalyticsListener(object : AnalyticsListener {
             override fun onVideoFrameProcessingOffset(eventTime: AnalyticsListener.EventTime, totalProcessingOffsetUs: Long, frameCount: Int) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (fpsWinStartMs == 0L) {
+                    fpsWinStartMs = nowMs
+                    fpsWinFrames = frameCount
+                } else {
+                    fpsWinFrames += frameCount
+                    val dt = nowMs - fpsWinStartMs
+                    if (dt >= 500L) {
+                        liveRenderedFps = (fpsWinFrames * 1000f) / dt.toFloat()
+                        fpsWinStartMs = nowMs
+                        fpsWinFrames = 0
+                    }
+                }
                 this@Engine.renderedFrames += frameCount.toLong()
             }
             override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 videoDecoderName = decoderName
+                liveIsSwDecoder = VideoInfo.classifyDecoder(decoderName) == "SW"
+                PerfBoost.updateDecoder(decoderName)
             }
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 // Keep internal frame-drop monitoring; do not interrupt playback with a Toast.
@@ -400,6 +421,9 @@ object Engine {
         names = nm
         isVideo = video
         droppedFrames = 0L
+        liveRenderedFps = 0f
+        fpsWinStartMs = 0L
+        fpsWinFrames = 0
         renderedFrames = 0L
         loadAt(ctx, index.coerceIn(0, uris.size - 1))
     }
@@ -430,6 +454,9 @@ object Engine {
         resumeOnFocus = false
         resumeAfterBluetooth = false
         droppedFrames = 0L
+        liveRenderedFps = 0f
+        fpsWinStartMs = 0L
+        fpsWinFrames = 0
         renderedFrames = 0L
         try {
             if (needsFreshSurface) {

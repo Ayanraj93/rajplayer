@@ -123,6 +123,7 @@ open class PlayerActivity : Activity() {
     private var lockRgbAnimator: ValueAnimator? = null
     private var lockBlinkAnimator: ValueAnimator? = null
     private var infoButtonView: TextView? = null
+    private var perfHudTv: TextView? = null
     private var rotateButtonView: ImageView? = null
     private val controlRgbTargets = ArrayList<(Int) -> Unit>()
     private val controlRgbTick = object : Runnable {
@@ -140,7 +141,7 @@ open class PlayerActivity : Activity() {
                     lockBtn.setColorFilter(c)
                 }
             }
-            ui.postDelayed(this, 130L)
+            ui.postDelayed(this, if (Engine.liveIsSwDecoder) 250L else 130L)
         }
     }
     private var atomic: AtomicView? = null
@@ -208,6 +209,7 @@ open class PlayerActivity : Activity() {
                 if (abA >= 0 && abB > abA && t >= abB) seekTo(abA)
                 if (controlsVisible() && !audioMode) {
                     syncSeekUiNow()
+                    updatePerfHud()
                 }
                 if (lastPlayingState != p.isPlaying) {
                     lastPlayingState = p.isPlaying
@@ -330,6 +332,27 @@ open class PlayerActivity : Activity() {
         }
     }
 
+    private fun updatePerfHud() {
+        val tv = perfHudTv ?: return
+        if (audioMode || locked || !controlsVisible()) {
+            if (tv.visibility != View.GONE) tv.visibility = View.GONE
+            return
+        }
+        val dec = Engine.videoDecoderName
+        val fps = if (Engine.liveRenderedFps > 0.5f) Engine.liveRenderedFps else Engine.liveSourceFps
+        val drops = Engine.droppedFrames
+        val mode = VideoInfo.classifyDecoder(dec)
+        val txt = VideoInfo.formatLiveTelemetry(dec, fps, drops, compact = true)
+        if (tv.text.toString() != txt) tv.text = txt
+        val col = when {
+            drops > 0L -> 0xFFFF6E6E.toInt()
+            mode == "SW" -> 0xFFFFD740.toInt()
+            else -> 0xFF69F0AE.toInt()
+        }
+        if (tv.currentTextColor != col) tv.setTextColor(col)
+        if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
+    }
+
     private fun startTopIconGlow() {
         stopTopIconGlow()
         val c = Theme.rgbNow(0f)
@@ -447,11 +470,12 @@ open class PlayerActivity : Activity() {
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener { anim ->
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (now - lastOsdMs < 80L) return@addUpdateListener
+                    if (now - lastOsdMs < (if (Engine.liveIsSwDecoder) 130L else 80L)) return@addUpdateListener
                     lastOsdMs = now
                     val c = anim.animatedValue as Int
                     msgTv.setTextColor(c)
-                    (msgTv as? OsdTextView)?.setGlow(14f, c) ?: msgTv.setShadowLayer(14f, 0f, 0f, c)
+                    val rad = if (Engine.liveIsSwDecoder) 4f else 14f
+                    (msgTv as? OsdTextView)?.setGlow(rad, c) ?: msgTv.setShadowLayer(rad, 0f, 0f, c)
                 }
                 start()
             }
@@ -540,6 +564,7 @@ open class PlayerActivity : Activity() {
             controls.visibility = View.VISIBLE
             lockBtn.visibility = View.VISIBLE
             syncSeekUiNow()
+            updatePerfHud()
         }
         startControlAnimations()
         PerfBoost.setControlsVisible(this, true)
@@ -559,6 +584,7 @@ open class PlayerActivity : Activity() {
             controls.visibility = View.VISIBLE
             lockBtn.visibility = View.VISIBLE
             syncSeekUiNow()
+            updatePerfHud()
         }
         startControlAnimations()
         PerfBoost.setControlsVisible(this, true)
@@ -571,6 +597,7 @@ open class PlayerActivity : Activity() {
         topBar.visibility = View.GONE
         controls.visibility = View.GONE
         lockBtn.visibility = View.GONE
+        perfHudTv?.visibility = View.GONE
         stopControlAnimations()
         PerfBoost.setControlsVisible(this, false)
         ui.removeCallbacks(hideRun)
@@ -1608,6 +1635,26 @@ open class PlayerActivity : Activity() {
         msgTv.setPadding(dp(20), dp(10), dp(20), dp(10))
         msgTv.visibility = View.GONE
         root.addView(msgTv, FrameLayout.LayoutParams(WC, WC, Gravity.CENTER))
+        val hud = TextView(this).apply {
+            textSize = 10.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            isClickable = false
+            isFocusable = false
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(0x99080B10.toInt())
+                setStroke(dp(1), 0x38FFFFFF)
+            }
+            visibility = View.GONE
+        }
+        perfHudTv = hud
+        val hudLp = FrameLayout.LayoutParams(WC, WC, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        hudLp.topMargin = dp(56)
+        root.addView(hud, hudLp)
 
         // ---- top bar: back | title | info | rotate ----
         topBar = LinearLayout(this)

@@ -75,7 +75,8 @@ class GearMotion(private val view: View) {
             addUpdateListener {
                 if (stopped || !view.isShown) return@addUpdateListener
                 val now = SystemClock.uptimeMillis()
-                if (now - lastUpdateMs < 150L) return@addUpdateListener
+                val minStep = if (Engine.liveIsSwDecoder) 300L else 150L
+                if (now - lastUpdateMs < minStep) return@addUpdateListener
                 lastUpdateMs = now
                 val c = it.animatedValue as Int
                 if (view is ImageView) {

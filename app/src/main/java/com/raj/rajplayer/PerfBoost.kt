@@ -17,6 +17,7 @@ object PerfBoost {
     @Volatile private var playbackTid: Int = 0
     @Volatile private var playbackActive: Boolean = false
     @Volatile private var isAv1: Boolean = false
+    @Volatile private var isSwDec: Boolean = false
     @Volatile private var is4k: Boolean = false
     @Volatile private var videoFps: Float = 0f
     @Volatile private var controlsVisible: Boolean = false
@@ -39,13 +40,13 @@ object PerfBoost {
                 releaseSession()
                 return
             }
-            if (!isAv1 && !is4k && !touchActive && !controlsVisible) {
+            if (!isAv1 && !isSwDec && !is4k && !touchActive && !controlsVisible) {
                 setPrioritySafe(uiTid, Process.THREAD_PRIORITY_DEFAULT)
                 releaseSession()
                 return
             }
             sendHintPulse(act.applicationContext)
-            val delay = if (touchActive || controlsVisible) 220L else if (isAv1) 320L else 450L
+            val delay = if (touchActive || controlsVisible) 220L else if (isAv1 || isSwDec) 320L else 450L
             main.postDelayed(this, delay)
         }
     }
@@ -65,6 +66,7 @@ object PerfBoost {
         val c = (codecs ?: "").lowercase()
         val d = (decoderName ?: "").lowercase()
         isAv1 = m.contains("av01") || m.contains("av1") || c.startsWith("av01") || d.contains("dav1d") || d.contains("av1")
+        isSwDec = VideoInfo.classifyDecoder(decoderName) == "SW"
         if (fps > 1f && fps < 245f) videoFps = fps
         main.post { applyNow() }
     }
@@ -78,14 +80,22 @@ object PerfBoost {
 
     fun updateDecoder(decoderName: String?) {
         val d = (decoderName ?: "").lowercase()
+        val sw = VideoInfo.classifyDecoder(decoderName) == "SW"
+        var changed = false
         if (d.contains("dav1d") || d.contains("av1")) {
+            if (!isAv1) changed = true
             isAv1 = true
-            main.post { applyNow() }
         }
+        if (isSwDec != sw) {
+            isSwDec = sw
+            changed = true
+        }
+        if (changed) main.post { applyNow() }
     }
 
     fun resetProfile() {
         isAv1 = false
+        isSwDec = false
         is4k = false
         videoFps = 0f
         playbackActive = false
@@ -246,7 +256,7 @@ object PerfBoost {
         // Playback thread priority: strongest for AV1 & 4K, slightly eased when idle on non-AV1
         if (playbackTid > 0) {
             val pbPrio = when {
-                isAv1 -> Process.THREAD_PRIORITY_URGENT_AUDIO
+                (isAv1 || isSwDec) -> Process.THREAD_PRIORITY_URGENT_AUDIO
                 is4k && activeUi -> Process.THREAD_PRIORITY_URGENT_AUDIO
                 is4k -> Process.THREAD_PRIORITY_AUDIO
                 else -> Process.THREAD_PRIORITY_AUDIO
@@ -256,9 +266,9 @@ object PerfBoost {
 
         // UI/Render thread priority: peak on screen touch/controls, eased when controls hide
         val uiPrio = when {
-            activeUi && (isAv1 || is4k) -> Process.THREAD_PRIORITY_URGENT_DISPLAY
+            activeUi && (isAv1 || isSwDec || is4k) -> Process.THREAD_PRIORITY_URGENT_DISPLAY
             activeUi -> Process.THREAD_PRIORITY_DISPLAY
-            isAv1 -> Process.THREAD_PRIORITY_DISPLAY
+            (isAv1 || isSwDec) -> Process.THREAD_PRIORITY_DISPLAY
             else -> Process.THREAD_PRIORITY_DEFAULT
         }
         setPrioritySafe(uiTid, uiPrio)
@@ -266,9 +276,9 @@ object PerfBoost {
         applyRefreshRate(act, activeUi)
 
         main.removeCallbacks(pulseRun)
-        if (playbackActive && (isAv1 || is4k || activeUi)) {
+        if (playbackActive && (isAv1 || isSwDec || is4k || activeUi)) {
             sendHintPulse(act.applicationContext)
-            main.postDelayed(pulseRun, if (activeUi) 220L else if (isAv1) 320L else 450L)
+            main.postDelayed(pulseRun, if (activeUi) 220L else if (isAv1 || isSwDec) 320L else 450L)
         } else {
             releaseSession()
         }
@@ -294,11 +304,11 @@ object PerfBoost {
             val targetNs: Long
             val actualNs: Long
             when {
-                isAv1 && activeUi -> {
+                (isAv1 || isSwDec) && activeUi -> {
                     targetNs = 8_333_333L
                     actualNs = 14_500_000L // Peak boost for AV1 + touch/controls
                 }
-                isAv1 -> {
+                (isAv1 || isSwDec) -> {
                     targetNs = 11_111_111L
                     actualNs = 15_000_000L // Strong sustained boost for AV1 idle watching
                 }
@@ -356,7 +366,7 @@ object PerfBoost {
             if (sameRes.isEmpty()) return
 
             // Keep display refresh rate rock-steady during video playback (never bounce 60Hz <-> 120Hz on tap/controls)
-            val wantPeak = if (playbackActive) (isAv1 || is4k) else activeUi
+            val wantPeak = if (playbackActive) (isAv1 || isSwDec || is4k) else activeUi
             val chosen = if (wantPeak) {
                 sameRes.maxByOrNull { it.refreshRate }
             } else {
