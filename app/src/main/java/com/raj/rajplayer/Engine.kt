@@ -48,7 +48,6 @@ object Engine {
     @Volatile var liveIsSwDecoder: Boolean = false
     private var fpsWinStartMs: Long = 0L
     private var fpsWinFrames: Int = 0
-        private set
     @Volatile var renderedFrames: Long = 0L
         private set
     @Volatile var videoDecoderName: String = "Not initialized"
@@ -132,14 +131,20 @@ object Engine {
                     it.softwareOnly || !it.hardwareAccelerated ||
                         it.name.startsWith("OMX.google.", ignoreCase = true) ||
                         it.name.startsWith("c2.android.", ignoreCase = true)
-                }
+                }.sortedByDescending { it.name.contains("dav1d", ignoreCase = true) }
                 if (swCodecs.isNotEmpty()) swCodecs else codecs
             } else if (MimeTypes.VIDEO_AV1.equals(mimeType, ignoreCase = true) && Dav1dLibrary.isAvailable()) {
                 if (forceDav1dForCurrentItem) {
                     emptyList()
                 } else {
                     val hwCodecs = codecs.filter { it.hardwareAccelerated && !it.softwareOnly }
-                    hwCodecs
+                    if (hwCodecs.isNotEmpty()) {
+                        hwCodecs
+                    } else {
+                        // Prefer Android's zero-copy system Codec2 dav1d decoder over JNI libdav1d,
+                        // while still bypassing legacy libgav1 (c2.android.av1.decoder) on older devices.
+                        codecs.filter { it.name.contains("dav1d", ignoreCase = true) }
+                    }
                 }
             } else {
                 codecs
