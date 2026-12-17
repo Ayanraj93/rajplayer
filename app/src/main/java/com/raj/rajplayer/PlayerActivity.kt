@@ -123,7 +123,6 @@ open class PlayerActivity : Activity() {
     private var lockRgbAnimator: ValueAnimator? = null
     private var lockBlinkAnimator: ValueAnimator? = null
     private var infoButtonView: TextView? = null
-    private var perfHudTv: TextView? = null
     private var rotateButtonView: ImageView? = null
     private val controlRgbTargets = ArrayList<(Int) -> Unit>()
     private val controlRgbTick = object : Runnable {
@@ -141,8 +140,7 @@ open class PlayerActivity : Activity() {
                     lockBtn.setColorFilter(c)
                 }
             }
-            val nextMs = Prefs.tuneRgbMs(this@PlayerActivity).toLong()
-            if (nextMs > 0L) ui.postDelayed(this, nextMs)
+            ui.postDelayed(this, if (Engine.liveIsSwDecoder) 250L else 130L)
         }
     }
     private var atomic: AtomicView? = null
@@ -188,6 +186,22 @@ open class PlayerActivity : Activity() {
     private var scaleIdx = 0
 
     private val hideRun = Runnable { hideControls() }
+    private val deferredControlAnimsRun = Runnable {
+        if (controlsVisible() && !audioMode) startControlAnimations()
+    }
+    private fun ensureGpuControlLayers() {
+        try {
+            if (::topBar.isInitialized && topBar.layerType != View.LAYER_TYPE_HARDWARE) {
+                topBar.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            }
+            if (::controls.isInitialized && controls.layerType != View.LAYER_TYPE_HARDWARE) {
+                controls.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            }
+            if (::lockBtn.isInitialized && lockBtn.layerType != View.LAYER_TYPE_HARDWARE) {
+                lockBtn.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            }
+        } catch (_: Throwable) { }
+    }
     private var msgRgbAnimator: ValueAnimator? = null
     private val hideMsg = Runnable {
         stopMsgRgbAnim()
@@ -210,7 +224,6 @@ open class PlayerActivity : Activity() {
                 if (abA >= 0 && abB > abA && t >= abB) seekTo(abA)
                 if (controlsVisible() && !audioMode) {
                     syncSeekUiNow()
-                    updatePerfHud()
                 }
                 if (lastPlayingState != p.isPlaying) {
                     lastPlayingState = p.isPlaying
@@ -331,245 +344,6 @@ open class PlayerActivity : Activity() {
                     ((kotlin.math.sin(it.animatedFraction * Math.PI * 2) + 1.0) / 2.0).toFloat()
             }
         }
-    }
-
-    private fun showTuningBox() {
-        val scroll = android.widget.ScrollView(this)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(12))
-            background = GradientDrawable().apply {
-                setColor(0xFF0E131D.toInt())
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), 0xFF00E5FF.toInt())
-            }
-        }
-        scroll.addView(box)
-
-        fun label(txt: String, col: Int = 0xFFB8C7DC.toInt(), sz: Float = 12f) = TextView(this).apply {
-            text = txt
-            textSize = sz
-            setTextColor(col)
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(8), 0, dp(3))
-        }
-
-        box.addView(TextView(this).apply {
-            text = "\u2699 Live 4K Tuning Box"
-            textSize = 17f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF00E5FF.toInt())
-            gravity = Gravity.CENTER_HORIZONTAL
-        })
-        val liveFps = if (Engine.liveRenderedFps > 0.5f) Engine.liveRenderedFps else Engine.liveSourceFps
-        box.addView(TextView(this).apply {
-            text = VideoInfo.formatLiveTelemetry(Engine.videoDecoderName, liveFps, Engine.droppedFrames, compact = true)
-            textSize = 11.5f
-            setTextColor(0xFFFFD740.toInt())
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(3), 0, dp(6))
-        })
-
-        // 1. AV1 Decoder Mode selector
-        var selAv1Mode = Prefs.tuneAv1Mode(this)
-        box.addView(label("AV1 Decoder Pipeline"))
-        val av1Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val av1Labels = arrayOf("Auto", "Sys Codec2", "libdav1d")
-        val av1Btns = ArrayList<TextView>()
-        fun stylePills(btns: List<TextView>, selected: Int) {
-            btns.forEachIndexed { i, b ->
-                val on = (i == selected)
-                b.setTextColor(if (on) 0xFF061612.toInt() else Color.WHITE)
-                b.background = GradientDrawable().apply {
-                    setColor(if (on) 0xFF00E5FF.toInt() else 0xFF1B2434.toInt())
-                    cornerRadius = dp(10).toFloat()
-                    setStroke(dp(1), if (on) 0xFF00E5FF.toInt() else 0xFF3A4B69.toInt())
-                }
-            }
-        }
-        av1Labels.forEachIndexed { i, name ->
-            val b = TextView(this).apply {
-                text = name
-                textSize = 11.5f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(dp(6), dp(8), dp(6), dp(8))
-                setOnClickListener {
-                    selAv1Mode = i
-                    stylePills(av1Btns, selAv1Mode)
-                }
-            }
-            av1Btns.add(b)
-            av1Row.addView(b, LinearLayout.LayoutParams(0, WC, 1f).apply { if (i < 2) marginEnd = dp(6) })
-        }
-        stylePills(av1Btns, selAv1Mode)
-        box.addView(av1Row)
-
-        fun numRow(title: String, initial: Int, hint: String): android.widget.EditText {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(6), 0, 0)
-            }
-            row.addView(TextView(this).apply {
-                text = title
-                textSize = 12f
-                setTextColor(Color.WHITE)
-            }, LinearLayout.LayoutParams(0, WC, 1f))
-            val et = android.widget.EditText(this).apply {
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                setText(initial.toString())
-                setHint(hint)
-                setTextColor(0xFF00E676.toInt())
-                setHintTextColor(0xFF6B7B94.toInt())
-                textSize = 13.5f
-                gravity = Gravity.CENTER
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = GradientDrawable().apply {
-                    setColor(0xFF161E2E.toInt())
-                    cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1), 0xFF3A4B69.toInt())
-                }
-            }
-            row.addView(et, LinearLayout.LayoutParams(dp(86), WC))
-            box.addView(row)
-            return et
-        }
-
-        box.addView(label("libdav1d Decoder Values (Type Number)"))
-        val etThreads = numRow("Threads (0=Auto, 1-32)", Prefs.tuneDav1dThreads(this), "0")
-        val etDelay = numRow("Max Frame Delay (0=Auto, 1-32)", Prefs.tuneDav1dFrameDelay(this), "0")
-        val etInBuf = numRow("Input Buffers (2-64)", Prefs.tuneDav1dInBuf(this), "4")
-        val etOutBuf = numRow("Output Buffers (2-64)", Prefs.tuneDav1dOutBuf(this), "4")
-
-        box.addView(label("UI Animation & Display Values"))
-        val etRgbMs = numRow("Controls RGB ms (0=OFF)", Prefs.tuneRgbMs(this), "250")
-        val etGearMs = numRow("Gear Anim ms (0=OFF)", Prefs.tuneGearMs(this), "300")
-
-        var selRrMode = Prefs.tuneRefreshMode(this)
-        box.addView(label("Display Refresh Rate"))
-        val rrRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val rrLabels = arrayOf("Auto", "Peak Hz", "60Hz", "Default")
-        val rrBtns = ArrayList<TextView>()
-        rrLabels.forEachIndexed { i, name ->
-            val b = TextView(this).apply {
-                text = name
-                textSize = 11f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(7), dp(4), dp(7))
-                setOnClickListener {
-                    selRrMode = i
-                    stylePills(rrBtns, selRrMode)
-                }
-            }
-            rrBtns.add(b)
-            rrRow.addView(b, LinearLayout.LayoutParams(0, WC, 1f).apply { if (i < 3) marginEnd = dp(5) })
-        }
-        stylePills(rrBtns, selRrMode)
-        box.addView(rrRow)
-
-        fun chk(title: String, checked: Boolean) = android.widget.CheckBox(this).apply {
-            text = title
-            isChecked = checked
-            setTextColor(Color.WHITE)
-            textSize = 12f
-        }
-        val cbAlloc = chk("libdav1d Custom Allocator", Prefs.tuneDav1dCustomAlloc(this))
-        val cbAsync = chk("MediaCodec Async Queueing", Prefs.tuneAsyncQueue(this))
-        val cbBoost = chk("PerfBoost (ADPF + Thread Priority)", Prefs.tunePerfBoost(this))
-        box.addView(cbAlloc)
-        box.addView(cbAsync)
-        box.addView(cbBoost)
-
-        var dlg: AlertDialog? = null
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
-        }
-        fun actionBtn(txt: String, bgCol: Int, txtCol: Int, onTap: () -> Unit) = TextView(this).apply {
-            text = txt
-            textSize = 13f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(txtCol)
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(bgCol)
-                cornerRadius = dp(18).toFloat()
-            }
-            setOnClickListener { onTap() }
-        }
-
-        fun applyAndReload(reset: Boolean) {
-            if (reset) {
-                Prefs.resetTuning(this)
-            } else {
-                Prefs.setTuneAv1Mode(this, selAv1Mode)
-                Prefs.setTuneDav1dThreads(this, etThreads.text.toString().toIntOrNull() ?: 0)
-                Prefs.setTuneDav1dFrameDelay(this, etDelay.text.toString().toIntOrNull() ?: 0)
-                Prefs.setTuneDav1dInBuf(this, etInBuf.text.toString().toIntOrNull() ?: 4)
-                Prefs.setTuneDav1dOutBuf(this, etOutBuf.text.toString().toIntOrNull() ?: 4)
-                Prefs.setTuneRgbMs(this, etRgbMs.text.toString().toIntOrNull() ?: 250)
-                Prefs.setTuneGearMs(this, etGearMs.text.toString().toIntOrNull() ?: 300)
-                Prefs.setTuneRefreshMode(this, selRrMode)
-                Prefs.setTuneDav1dCustomAlloc(this, cbAlloc.isChecked)
-                Prefs.setTuneAsyncQueue(this, cbAsync.isChecked)
-                Prefs.setTunePerfBoost(this, cbBoost.isChecked)
-            }
-            dlg?.dismiss()
-                    try { mp.detachViews() } catch (_: Throwable) { }
-                    val freshMp = Engine.rebuildForTuning(this)
-                    attachVideo()
-                    try { mp.setVideoScale(scales[scaleIdx]) } catch (_: Throwable) { }
-                    stopControlAnimations()
-                    startControlAnimations()
-                    PerfBoost.attachActivity(this)
-                    updatePerfHud()
-            Toast.makeText(
-                this,
-                if (reset) "Tuning reset & reloaded" else "Applied & reloaded (Drop counter reset)",
-                Toast.LENGTH_SHORT
-            ).show()
-            ui.removeCallbacks(hideRun)
-            if (Engine.isPlaying()) ui.postDelayed(hideRun, 5000L)
-        }
-
-        btnRow.addView(
-            actionBtn("Reset", 0xFF332128.toInt(), 0xFFFF7043.toInt()) { applyAndReload(true) },
-            LinearLayout.LayoutParams(0, WC, 1f).apply { marginEnd = dp(8) }
-        )
-        btnRow.addView(
-            actionBtn("Apply & Reload", 0xFF00E676.toInt(), 0xFF061612.toInt()) { applyAndReload(false) },
-            LinearLayout.LayoutParams(0, WC, 1.5f)
-        )
-        box.addView(btnRow)
-
-        val d = AlertDialog.Builder(this).setView(scroll).create()
-        dlg = d
-        d.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        d.show()
-    }
-
-    private fun updatePerfHud() {
-        val tv = perfHudTv ?: return
-        if (audioMode || locked || !controlsVisible()) {
-            if (tv.visibility != View.GONE) tv.visibility = View.GONE
-            return
-        }
-        val dec = Engine.videoDecoderName
-        val fps = if (Engine.liveRenderedFps > 0.5f) Engine.liveRenderedFps else Engine.liveSourceFps
-        val drops = Engine.droppedFrames
-        val mode = VideoInfo.classifyDecoder(dec)
-        val txt = VideoInfo.formatLiveTelemetry(dec, fps, drops, compact = true) + "  \u2699"
-        if (tv.text.toString() != txt) tv.text = txt
-        val col = when {
-            drops > 0L -> 0xFFFF6E6E.toInt()
-            mode == "SW" -> 0xFFFFD740.toInt()
-            else -> 0xFF69F0AE.toInt()
-        }
-        if (tv.currentTextColor != col) tv.setTextColor(col)
-        if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
     }
 
     private fun startTopIconGlow() {
@@ -750,7 +524,7 @@ open class PlayerActivity : Activity() {
         ui.removeCallbacks(controlRgbTick)
         startHeadphoneAnimations()
         startTopIconGlow()
-        if (Prefs.tuneRgbMs(this) > 0) ui.post(controlRgbTick)
+        ui.post(controlRgbTick)
         playerGearMotion?.stop()
         playerGearMotion = null
         audioGearMotion?.stop()
@@ -775,17 +549,20 @@ open class PlayerActivity : Activity() {
     }
 
     private fun showPausedControls() {
+        ensureGpuControlLayers()
         hideBarsIfNeeded()
         if (locked) {
+            topBar.visibility = View.INVISIBLE
+            controls.visibility = View.INVISIBLE
             lockBtn.visibility = View.VISIBLE
         } else {
             topBar.visibility = View.VISIBLE
             controls.visibility = View.VISIBLE
             lockBtn.visibility = View.VISIBLE
             syncSeekUiNow()
-            updatePerfHud()
         }
-        startControlAnimations()
+        ui.removeCallbacks(deferredControlAnimsRun)
+        if (Engine.liveIsSwDecoder) ui.postDelayed(deferredControlAnimsRun, 160L) else startControlAnimations()
         PerfBoost.setControlsVisible(this, true)
         ui.removeCallbacks(hideRun)
     }
@@ -795,28 +572,32 @@ open class PlayerActivity : Activity() {
             showPausedControls()
             return
         }
+        ensureGpuControlLayers()
         hideBarsIfNeeded()
         if (locked) {
+            topBar.visibility = View.INVISIBLE
+            controls.visibility = View.INVISIBLE
             lockBtn.visibility = View.VISIBLE
         } else {
             topBar.visibility = View.VISIBLE
             controls.visibility = View.VISIBLE
             lockBtn.visibility = View.VISIBLE
             syncSeekUiNow()
-            updatePerfHud()
         }
-        startControlAnimations()
+        ui.removeCallbacks(deferredControlAnimsRun)
+        if (Engine.liveIsSwDecoder) ui.postDelayed(deferredControlAnimsRun, 160L) else startControlAnimations()
         PerfBoost.setControlsVisible(this, true)
         ui.removeCallbacks(hideRun)
         ui.postDelayed(hideRun, 5000L)
     }
 
     private fun hideControls() {
+        ensureGpuControlLayers()
+        ui.removeCallbacks(deferredControlAnimsRun)
         hideBarsIfNeeded()
-        topBar.visibility = View.GONE
-        controls.visibility = View.GONE
-        lockBtn.visibility = View.GONE
-        perfHudTv?.visibility = View.GONE
+        topBar.visibility = View.INVISIBLE
+        controls.visibility = View.INVISIBLE
+        lockBtn.visibility = View.INVISIBLE
         stopControlAnimations()
         PerfBoost.setControlsVisible(this, false)
         ui.removeCallbacks(hideRun)
@@ -929,7 +710,8 @@ open class PlayerActivity : Activity() {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         syncSpeedFromEngine()
-        showControls()
+        keepControlsHiddenOnPause = !Engine.isPlaying()
+        hideControls()
         hideBars()
     }
 
@@ -1854,30 +1636,6 @@ open class PlayerActivity : Activity() {
         msgTv.setPadding(dp(20), dp(10), dp(20), dp(10))
         msgTv.visibility = View.GONE
         root.addView(msgTv, FrameLayout.LayoutParams(WC, WC, Gravity.CENTER))
-        val hud = TextView(this).apply {
-            textSize = 10.5f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                ui.removeCallbacks(hideRun)
-                showTuningBox()
-            }
-            setPadding(dp(10), dp(3), dp(10), dp(3))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(10).toFloat()
-                setColor(0x99080B10.toInt())
-                setStroke(dp(1), 0x38FFFFFF)
-            }
-            visibility = View.GONE
-        }
-        perfHudTv = hud
-        val hudLp = FrameLayout.LayoutParams(WC, WC, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        hudLp.topMargin = dp(56)
-        root.addView(hud, hudLp)
 
         // ---- top bar: back | title | info | rotate ----
         topBar = LinearLayout(this)
@@ -2106,8 +1864,8 @@ open class PlayerActivity : Activity() {
                 } else {
                     locked = true
                     setImageResource(R.drawable.ic_lock_closed_vector)
-                    topBar.visibility = View.GONE
-                    controls.visibility = View.GONE
+                    topBar.visibility = View.INVISIBLE
+                    controls.visibility = View.INVISIBLE
                     showMsg("Screen locked")
                 }
                 showControls()

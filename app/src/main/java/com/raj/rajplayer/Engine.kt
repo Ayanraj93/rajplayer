@@ -123,13 +123,12 @@ object Engine {
             .setBackBuffer(if (lowMem) 3000 else 5000, false)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        val av1Mode = Prefs.tuneAv1Mode(app)
-        val dav1dThreads = Prefs.tuneDav1dThreads(app)
-        val dav1dFrameDelay = Prefs.tuneDav1dFrameDelay(app)
-        val dav1dInBuf = Prefs.tuneDav1dInBuf(app)
-        val dav1dOutBuf = Prefs.tuneDav1dOutBuf(app)
-        val dav1dCustomAlloc = Prefs.tuneDav1dCustomAlloc(app)
-        val asyncQueue = Prefs.tuneAsyncQueue(app)
+        val av1DeviceCodecs = try {
+            MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_AV1, false, false)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val deviceHasSysDav1d = av1DeviceCodecs.any { it.name.contains("dav1d", ignoreCase = true) }
 
         val av1AwareSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
@@ -144,21 +143,17 @@ object Engine {
                         it.name.startsWith("c2.android.", ignoreCase = true)
                 }.sortedByDescending { it.name.contains("dav1d", ignoreCase = true) }
                 if (swCodecs.isNotEmpty()) swCodecs else codecs
-            } else if (MimeTypes.VIDEO_AV1.equals(mimeType, ignoreCase = true) && Dav1dLibrary.isAvailable()) {
-                when {
-                    forceDav1dForCurrentItem || av1Mode == 2 -> emptyList()
-                    av1Mode == 1 -> {
-                        val hwCodecs = codecs.filter { it.hardwareAccelerated && !it.softwareOnly }
-                        if (hwCodecs.isNotEmpty()) hwCodecs
-                        else {
-                            val sysDav1d = codecs.filter { it.name.contains("dav1d", ignoreCase = true) }
-                            if (sysDav1d.isNotEmpty()) sysDav1d else codecs
-                        }
-                    }
-                    else -> {
-                        val hwCodecs = codecs.filter { it.hardwareAccelerated && !it.softwareOnly }
-                        if (hwCodecs.isNotEmpty()) hwCodecs
-                        else codecs.filter { it.name.contains("dav1d", ignoreCase = true) }
+            } else if (MimeTypes.VIDEO_AV1.equals(mimeType, ignoreCase = true)) {
+                if (forceDav1dForCurrentItem && Dav1dLibrary.isAvailable() && !deviceHasSysDav1d) {
+                    emptyList()
+                } else {
+                    val hwCodecs = codecs.filter { it.hardwareAccelerated && !it.softwareOnly }
+                    val sysDav1d = codecs.filter { it.name.contains("dav1d", ignoreCase = true) }
+                    when {
+                        hwCodecs.isNotEmpty() -> hwCodecs + sysDav1d
+                        sysDav1d.isNotEmpty() -> sysDav1d
+                        Dav1dLibrary.isAvailable() -> emptyList()
+                        else -> codecs
                     }
                 }
             } else {
@@ -186,20 +181,23 @@ object Engine {
                     allowedVideoJoiningTimeMs,
                     out
                 )
-                if (Dav1dLibrary.isAvailable() && av1Mode != 1) {
+                // Only register bundled JNI libdav1d on devices without Android's zero-copy Codec2 av1-dav1d
+                // so 4K AV1 stays on the zero-copy system pipeline without capability-based fallback to JNI.
+                if (Dav1dLibrary.isAvailable() && !deviceHasSysDav1d) {
                     try {
-                        val dav1dRenderer = Libdav1dVideoRenderer(
-                            allowedVideoJoiningTimeMs,
-                            eventHandler,
-                            eventListener,
-                            50,
-                            dav1dThreads,
-                            dav1dFrameDelay,
-                            dav1dInBuf,
-                            dav1dOutBuf,
-                            dav1dCustomAlloc
+                        out.add(
+                            Libdav1dVideoRenderer(
+                                allowedVideoJoiningTimeMs,
+                                eventHandler,
+                                eventListener,
+                                50,
+                                0,
+                                0,
+                                8,
+                                8,
+                                false
+                            )
                         )
-                        if (av1Mode == 2) out.add(0, dav1dRenderer) else out.add(dav1dRenderer)
                     } catch (_: Throwable) { }
                 }
             }
@@ -225,12 +223,10 @@ object Engine {
         }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setMediaCodecSelector(av1AwareSelector)
+            .forceEnableMediaCodecAsynchronousQueueing()
             .setEnableDecoderFallback(true)
             // Force Media3's Sonic time-stretch path instead of device-specific AudioTrack speed.
             .setEnableAudioOutputPlaybackParameters(false)
-        if (asyncQueue) {
-            renderers.forceEnableMediaCodecAsynchronousQueueing()
-        }
         val mediaAudioAttrs = androidx.media3.common.AudioAttributes.Builder()
             .setUsage(androidx.media3.common.C.USAGE_MEDIA)
             .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -610,49 +606,6 @@ object Engine {
         if (!isVideo && !Prefs.audioResume(app)) Prefs.setPos(app, key, 0L) else if (len > 0 && t > 5000 && t < len - 5000) Prefs.setPos(app, key, t) else Prefs.setPos(app, key, 0L)
     }
     fun sleep(minutes: Int) { main.removeCallbacks(sleepRun); if (minutes > 0) main.postDelayed(sleepRun, minutes * 60000L) }
-    fun rebuildForTuning(ctx: Context): MediaPlayer {
-        app = ctx.applicationContext
-        val oldExo = mp?.player
-        val resumePos = (oldExo?.currentPosition ?: 0L).coerceAtLeast(0L)
-        val wasPlaying = isPlaying()
-        val prevSpeed = (oldExo?.playbackParameters?.speed ?: 1f).coerceIn(0.25f, 6f)
-        val hasItem = items.isNotEmpty()
-        val curIdx = idx.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-        try { oldExo?.clearVideoSurface() } catch (_: Throwable) { }
-        try { oldExo?.stop(); oldExo?.release() } catch (_: Throwable) { }
-        mp = null
-        forceDav1dForCurrentItem = false
-        av1FallbackTried = false
-        forceSoftwareVideoForCurrentItem = false
-        swFallbackTried = false
-        droppedFrames = 0L
-        liveRenderedFps = 0f
-        fpsWinStartMs = 0L
-        fpsWinFrames = 0
-        renderedFrames = 0L
-        videoDecoderName = "Reloading decoder…"
-        val fresh = ensure(app)
-        if (hasItem) {
-            idx = curIdx
-            val uri = items[idx]
-            val item = MediaItem.Builder().setUri(uri).setMediaId(uri.toString()).build()
-            fresh.player.setMediaItem(item, resumePos)
-            fresh.player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
-            fresh.player.setPlaybackParameters(PlaybackParameters(prevSpeed, 1f))
-            fresh.setVolume(boostPercent)
-            if (wasPlaying) requestFocus()
-            fresh.player.prepare()
-            fresh.player.playWhenReady = wasPlaying
-            if (wasPlaying) {
-                fresh.player.play()
-                holdLocks()
-            }
-            active = true
-            notifyChanged()
-        }
-        return fresh
-    }
-
     fun stopAll(ctx: Context) {
         saveProgress(); main.removeCallbacks(sleepRun); resumeOnFocus = false; resumeAfterBluetooth = false
         AudioFxManager.release()

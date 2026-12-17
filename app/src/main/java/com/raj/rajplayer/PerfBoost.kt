@@ -252,15 +252,7 @@ object PerfBoost {
             return
         }
         val activeUi = touchActive || controlsVisible
-        if (!Prefs.tunePerfBoost(act)) {
-            main.removeCallbacks(pulseRun)
-            releaseSession()
-            setPrioritySafe(uiTid, Process.THREAD_PRIORITY_DEFAULT)
-            applyRefreshRate(act, activeUi)
-            return
-        }
 
-        // Playback thread priority: strongest for AV1 & 4K, slightly eased when idle on non-AV1
         if (playbackTid > 0) {
             val pbPrio = when {
                 (isAv1 || isSwDec) -> Process.THREAD_PRIORITY_URGENT_AUDIO
@@ -271,7 +263,6 @@ object PerfBoost {
             setPrioritySafe(playbackTid, pbPrio)
         }
 
-        // UI/Render thread priority: peak on screen touch/controls, eased when controls hide
         val uiPrio = when {
             activeUi && (isAv1 || isSwDec || is4k) -> Process.THREAD_PRIORITY_URGENT_DISPLAY
             activeUi -> Process.THREAD_PRIORITY_DISPLAY
@@ -372,18 +363,8 @@ object PerfBoost {
             }
             if (sameRes.isEmpty()) return
 
-            val rMode = Prefs.tuneRefreshMode(act)
-            val chosen = when (rMode) {
-                1 -> sameRes.maxByOrNull { it.refreshRate }
-                2 -> sameRes.filter { it.refreshRate >= 59f }.minByOrNull { it.refreshRate }
-                    ?: sameRes.minByOrNull { it.refreshRate }
-                3 -> null
-                else -> {
-                    val wantPeak = if (playbackActive) (isAv1 || isSwDec || is4k) else activeUi
-                    if (wantPeak) sameRes.maxByOrNull { it.refreshRate } else null
-                }
-            }
-            val targetId = chosen?.modeId ?: 0
+            val wantPeak = if (playbackActive) (isAv1 || isSwDec || is4k) else activeUi
+            val targetId = if (wantPeak) (sameRes.maxByOrNull { it.refreshRate }?.modeId ?: 0) else 0
             val lp = act.window.attributes
             if (lp.preferredDisplayModeId != targetId) {
                 lp.preferredDisplayModeId = targetId
