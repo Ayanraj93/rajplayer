@@ -21,12 +21,19 @@ class GearMotion(private val view: View) {
     fun start() {
         stopped = false
         view.alpha = 1f
+        if (Prefs.tuneGearMs(view.context) <= 0) {
+            rotationAnimator?.cancel()
+            rotationAnimator = null
+            colorAnimator?.cancel()
+            colorAnimator = null
+            return
+        }
         startSlowRotation()
         startRgb()
     }
 
     fun tap() {
-        if (stopped) return
+        if (stopped || Prefs.tuneGearMs(view.context) <= 0) return
         generation++
         val token = generation
         rotationAnimator?.cancel()
@@ -74,9 +81,10 @@ class GearMotion(private val view: View) {
             interpolator = LinearInterpolator()
             addUpdateListener {
                 if (stopped || !view.isShown) return@addUpdateListener
+                val step = Prefs.tuneGearMs(view.context).toLong()
+                if (step <= 0L) return@addUpdateListener
                 val now = SystemClock.uptimeMillis()
-                val minStep = if (Engine.liveIsSwDecoder) 300L else 150L
-                if (now - lastUpdateMs < minStep) return@addUpdateListener
+                if (now - lastUpdateMs < step) return@addUpdateListener
                 lastUpdateMs = now
                 val c = it.animatedValue as Int
                 if (view is ImageView) {

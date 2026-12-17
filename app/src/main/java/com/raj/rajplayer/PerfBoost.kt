@@ -252,6 +252,13 @@ object PerfBoost {
             return
         }
         val activeUi = touchActive || controlsVisible
+        if (!Prefs.tunePerfBoost(act)) {
+            main.removeCallbacks(pulseRun)
+            releaseSession()
+            setPrioritySafe(uiTid, Process.THREAD_PRIORITY_DEFAULT)
+            applyRefreshRate(act, activeUi)
+            return
+        }
 
         // Playback thread priority: strongest for AV1 & 4K, slightly eased when idle on non-AV1
         if (playbackTid > 0) {
@@ -365,12 +372,16 @@ object PerfBoost {
             }
             if (sameRes.isEmpty()) return
 
-            // Keep display refresh rate rock-steady during video playback (never bounce 60Hz <-> 120Hz on tap/controls)
-            val wantPeak = if (playbackActive) (isAv1 || isSwDec || is4k) else activeUi
-            val chosen = if (wantPeak) {
-                sameRes.maxByOrNull { it.refreshRate }
-            } else {
-                null
+            val rMode = Prefs.tuneRefreshMode(act)
+            val chosen = when (rMode) {
+                1 -> sameRes.maxByOrNull { it.refreshRate }
+                2 -> sameRes.filter { it.refreshRate >= 59f }.minByOrNull { it.refreshRate }
+                    ?: sameRes.minByOrNull { it.refreshRate }
+                3 -> null
+                else -> {
+                    val wantPeak = if (playbackActive) (isAv1 || isSwDec || is4k) else activeUi
+                    if (wantPeak) sameRes.maxByOrNull { it.refreshRate } else null
+                }
             }
             val targetId = chosen?.modeId ?: 0
             val lp = act.window.attributes
