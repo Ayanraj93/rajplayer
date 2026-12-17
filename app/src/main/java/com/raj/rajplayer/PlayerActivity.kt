@@ -437,10 +437,10 @@ open class PlayerActivity : Activity() {
         }
 
         box.addView(label("libdav1d Decoder Values (Type Number)"))
-        val etThreads = numRow("Threads (0=Auto, 1-16)", Prefs.tuneDav1dThreads(this), "0")
-        val etDelay = numRow("Max Frame Delay (0=Auto, 1-16)", Prefs.tuneDav1dFrameDelay(this), "0")
-        val etInBuf = numRow("Input Buffers (2-32)", Prefs.tuneDav1dInBuf(this), "4")
-        val etOutBuf = numRow("Output Buffers (2-32)", Prefs.tuneDav1dOutBuf(this), "4")
+        val etThreads = numRow("Threads (0=Auto, 1-32)", Prefs.tuneDav1dThreads(this), "0")
+        val etDelay = numRow("Max Frame Delay (0=Auto, 1-32)", Prefs.tuneDav1dFrameDelay(this), "0")
+        val etInBuf = numRow("Input Buffers (2-64)", Prefs.tuneDav1dInBuf(this), "4")
+        val etOutBuf = numRow("Output Buffers (2-64)", Prefs.tuneDav1dOutBuf(this), "4")
 
         box.addView(label("UI Animation & Display Values"))
         val etRgbMs = numRow("Controls RGB ms (0=OFF)", Prefs.tuneRgbMs(this), "250")

@@ -242,17 +242,17 @@ object Prefs {
     fun tuneAv1Mode(c: Context): Int = p(c).getInt("tune_av1_mode", 0).coerceIn(0, 2)
     fun setTuneAv1Mode(c: Context, v: Int) { p(c).edit().putInt("tune_av1_mode", v.coerceIn(0, 2)).apply() }
 
-    fun tuneDav1dThreads(c: Context): Int = p(c).getInt("tune_dav1d_threads", 0).coerceIn(0, 16)
-    fun setTuneDav1dThreads(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_threads", v.coerceIn(0, 16)).apply() }
+    fun tuneDav1dThreads(c: Context): Int = p(c).getInt("tune_dav1d_threads", 0).coerceIn(0, 32)
+    fun setTuneDav1dThreads(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_threads", v.coerceIn(0, 32)).apply() }
 
-    fun tuneDav1dFrameDelay(c: Context): Int = p(c).getInt("tune_dav1d_frame_delay", 0).coerceIn(0, 16)
-    fun setTuneDav1dFrameDelay(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_frame_delay", v.coerceIn(0, 16)).apply() }
+    fun tuneDav1dFrameDelay(c: Context): Int = p(c).getInt("tune_dav1d_frame_delay", 0).coerceIn(0, 32)
+    fun setTuneDav1dFrameDelay(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_frame_delay", v.coerceIn(0, 32)).apply() }
 
-    fun tuneDav1dInBuf(c: Context): Int = p(c).getInt("tune_dav1d_in_buf", 4).coerceIn(2, 32)
-    fun setTuneDav1dInBuf(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_in_buf", v.coerceIn(2, 32)).apply() }
+    fun tuneDav1dInBuf(c: Context): Int = p(c).getInt("tune_dav1d_in_buf", 4).coerceIn(2, 64)
+    fun setTuneDav1dInBuf(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_in_buf", v.coerceIn(2, 64)).apply() }
 
-    fun tuneDav1dOutBuf(c: Context): Int = p(c).getInt("tune_dav1d_out_buf", 4).coerceIn(2, 32)
-    fun setTuneDav1dOutBuf(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_out_buf", v.coerceIn(2, 32)).apply() }
+    fun tuneDav1dOutBuf(c: Context): Int = p(c).getInt("tune_dav1d_out_buf", 4).coerceIn(2, 64)
+    fun setTuneDav1dOutBuf(c: Context, v: Int) { p(c).edit().putInt("tune_dav1d_out_buf", v.coerceIn(2, 64)).apply() }
 
     fun tuneDav1dCustomAlloc(c: Context): Boolean = p(c).getBoolean("tune_dav1d_custom_alloc", false)
     fun setTuneDav1dCustomAlloc(c: Context, v: Boolean) { p(c).edit().putBoolean("tune_dav1d_custom_alloc", v).apply() }
