@@ -1989,7 +1989,8 @@ class MainActivity : Activity() {
                 val feats = arrayOf(
                     "Magnet / HTTP / Torrent Stream",
                     "Multiple Share / Select Videos",
-                    "Convert Multiple Videos to Audio"
+                    "Convert Multiple Videos to Audio",
+                    "Real CPU & Hardware Info"
                 )
                 AlertDialog.Builder(this)
                     .setTitle("Love Player Features")
@@ -2014,6 +2015,7 @@ class MainActivity : Activity() {
                                 toast("Select videos to Convert or Share")
                                 showHome()
                             }
+                            3 -> startActivity(Intent(this, CpuInfoActivity::class.java))
                         }
                     }
                     .show()

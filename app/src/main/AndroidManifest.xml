@@ -59,6 +59,9 @@
                 <data android:scheme="http" android:host="*" android:pathPattern=".*\.torrent" />
                 <data android:scheme="https" android:host="*" android:pathPattern=".*\.torrent" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <activity
@@ -108,6 +111,18 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CodecInfoActivity"
+            android:exported="true"
+            android:label="Codec Info"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" />
+
+        <activity
+            android:name=".CpuInfoActivity"
+            android:exported="false"
+            android:label="Real CPU Info"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" />
 
         <service
             android:name=".PlaybackService"

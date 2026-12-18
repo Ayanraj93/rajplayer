@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_codec_short">Codec Info</string>
+    <string name="shortcut_codec_long">Codec Info (HW / SW)</string>
+</resources>
