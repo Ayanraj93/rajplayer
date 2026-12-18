@@ -134,7 +134,7 @@ class CpuInfoActivity : Activity() {
     private var liveGpuClockTv: TextView? = null
     private val coreViews = LinkedHashMap<Int, CoreRowViews>()
 
-    private val liveTick = object : Runnable {
+    private val liveTick: Runnable = object : Runnable {
         override fun run() {
             if (!activeResumed || isFinishing || isDestroyed) return
             io.execute {
@@ -745,7 +745,7 @@ class CpuInfoActivity : Activity() {
             try {
                 @Suppress("DEPRECATION")
                 val types = disp.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
-                val names = types.mapNotNull {
+                val names = types.toList().mapNotNull {
                     when (it) {
                         1 -> "Dolby Vision"
                         2 -> "HDR10"
