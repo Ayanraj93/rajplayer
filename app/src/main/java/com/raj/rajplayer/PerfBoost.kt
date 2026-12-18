@@ -253,20 +253,29 @@ object PerfBoost {
         }
         val activeUi = touchActive || controlsVisible
 
+        if (isSwDec && playbackActive) {
+            // Avoid aggressive ADPF/voltage pinning during heavy SW decode to prevent thermal throttling
+            if (playbackTid > 0) setPrioritySafe(playbackTid, Process.THREAD_PRIORITY_AUDIO)
+            setPrioritySafe(uiTid, Process.THREAD_PRIORITY_DEFAULT)
+            applyRefreshRate(act, activeUi)
+            main.removeCallbacks(pulseRun)
+            releaseSession()
+            return
+        }
+
         if (playbackTid > 0) {
             val pbPrio = when {
-                (isAv1 || isSwDec) -> Process.THREAD_PRIORITY_URGENT_AUDIO
+                isAv1 -> Process.THREAD_PRIORITY_URGENT_AUDIO
                 is4k && activeUi -> Process.THREAD_PRIORITY_URGENT_AUDIO
-                is4k -> Process.THREAD_PRIORITY_AUDIO
                 else -> Process.THREAD_PRIORITY_AUDIO
             }
             setPrioritySafe(playbackTid, pbPrio)
         }
 
         val uiPrio = when {
-            activeUi && (isAv1 || isSwDec || is4k) -> Process.THREAD_PRIORITY_URGENT_DISPLAY
+            activeUi && (isAv1 || is4k) -> Process.THREAD_PRIORITY_URGENT_DISPLAY
             activeUi -> Process.THREAD_PRIORITY_DISPLAY
-            (isAv1 || isSwDec) -> Process.THREAD_PRIORITY_DISPLAY
+            isAv1 -> Process.THREAD_PRIORITY_DISPLAY
             else -> Process.THREAD_PRIORITY_DEFAULT
         }
         setPrioritySafe(uiTid, uiPrio)
@@ -274,9 +283,9 @@ object PerfBoost {
         applyRefreshRate(act, activeUi)
 
         main.removeCallbacks(pulseRun)
-        if (playbackActive && (isAv1 || isSwDec || is4k || activeUi)) {
+        if (playbackActive && (isAv1 || is4k || activeUi)) {
             sendHintPulse(act.applicationContext)
-            main.postDelayed(pulseRun, if (activeUi) 220L else if (isAv1 || isSwDec) 320L else 450L)
+            main.postDelayed(pulseRun, if (activeUi) 220L else if (isAv1) 320L else 450L)
         } else {
             releaseSession()
         }
@@ -363,8 +372,15 @@ object PerfBoost {
             }
             if (sameRes.isEmpty()) return
 
-            val wantPeak = if (playbackActive) (isAv1 || isSwDec || is4k) else activeUi
-            val targetId = if (wantPeak) (sameRes.maxByOrNull { it.refreshRate }?.modeId ?: 0) else 0
+            val targetId = if (isSwDec && playbackActive) {
+                // Lock to 60Hz on SW decode to cut display/GPU heat and delay thermal throttling
+                val mode60 = sameRes.filter { it.refreshRate >= 59f }.minByOrNull { it.refreshRate }
+                    ?: sameRes.minByOrNull { it.refreshRate }
+                mode60?.modeId ?: 0
+            } else {
+                val wantPeak = if (playbackActive) (isAv1 || is4k) else activeUi
+                if (wantPeak) (sameRes.maxByOrNull { it.refreshRate }?.modeId ?: 0) else 0
+            }
             val lp = act.window.attributes
             if (lp.preferredDisplayModeId != targetId) {
                 lp.preferredDisplayModeId = targetId

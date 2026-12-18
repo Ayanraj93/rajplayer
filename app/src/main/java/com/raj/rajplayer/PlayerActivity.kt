@@ -219,6 +219,7 @@ open class PlayerActivity : Activity() {
         override fun run() {
             val p = Engine.mp
             if (p != null) {
+                if (!audioMode) atomic?.setPaused(rate > 2f || Engine.liveIsSwDecoder)
                 val len = p.getLength()
                 val t = p.getTime()
                 if (abA >= 0 && abB > abA && t >= abB) seekTo(abA)
@@ -699,7 +700,7 @@ open class PlayerActivity : Activity() {
         layout.visibility = View.VISIBLE
         touchView.visibility = View.VISIBLE
         atomic?.visibility = View.VISIBLE
-        atomic?.setPaused(rate > 2f)
+        atomic?.setPaused(rate > 2f || Engine.liveIsSwDecoder)
         val targetOri = savedOrientationBeforeAudio
         savedOrientationBeforeAudio = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (targetOri != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
@@ -884,7 +885,7 @@ open class PlayerActivity : Activity() {
             p.setRate(rate)
         } catch (e: Exception) {
         }
-        atomic?.setPaused(rate > 2f)
+        atomic?.setPaused(rate > 2f || Engine.liveIsSwDecoder)
         speedBtn.text = rateLabel(rate)
         audioModeSpeedBtn?.text = rateLabel(rate)
     }
@@ -892,7 +893,7 @@ open class PlayerActivity : Activity() {
     private fun syncSpeedFromEngine() {
         val cur = Engine.mp?.getRate() ?: return
         rate = Math.round(cur.coerceIn(0.25f, 5f) * 20f) / 20f
-        atomic?.setPaused(rate > 2f)
+        atomic?.setPaused(rate > 2f || Engine.liveIsSwDecoder)
         if (::speedBtn.isInitialized) speedBtn.text = rateLabel(rate)
         audioModeSpeedBtn?.text = rateLabel(rate)
     }
