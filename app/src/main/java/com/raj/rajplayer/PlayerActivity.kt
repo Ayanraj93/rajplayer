@@ -2265,19 +2265,7 @@ open class PlayerActivity : Activity() {
             Prefs.setAudioModeSession(this, false)
             AudioActivity.audioModeSession = false
             CaptionController.resetToDefaultOff(Engine.mp?.player)
-            Engine.loadAt(this, idx)
-            } catch (_: Throwable) {
-                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
-            }
-            } catch (_: Throwable) {
-                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
-            }
-            } catch (_: Throwable) {
-                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
-            }
-            } catch (_: Throwable) {
-                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
-            }
+            Engine.setQueue(this, uris, names, idx, true)
             if (::layout.isInitialized) {
                 audioMode = false
                 audioModePanel.visibility = View.GONE
@@ -2373,7 +2361,8 @@ open class PlayerActivity : Activity() {
             if (PlaybackService.instance == null) PlaybackService.start(this)
             else PlaybackService.instance?.refresh()
         }
-    
+    }
+
     override fun onDestroy() {
         if (!LaunchPassLock.isUnlocked(this)) { super.onDestroy(); return }
         stopTopIconGlow()

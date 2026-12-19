@@ -1432,11 +1432,30 @@ class MainActivity : Activity() {
             return
         }
         val lastStr = Prefs.lastPlayedUri(this)
-        if (lastStr.isNotEmpty()) {
-            val u = android.net.Uri.parse(lastStr)
-            openExternalMedia(u, null)
-        } else {
-            openNowPlaying()
+        if (!lastStr.isNullOrEmpty()) {
+            val u = Uri.parse(lastStr)
+            val vIdx = videos.indexOfFirst { it.uri == u }
+            if (vIdx >= 0) {
+                playList(videos, vIdx)
+                return
+            }
+            val aIdx = audios.indexOfFirst { it.uri == u }
+            if (aIdx >= 0) {
+                playList(audios, aIdx)
+                return
+            }
+            try {
+                val cls: Class<*> = Orient.videoClass(this, u)
+                val i = Intent(this, cls).apply {
+                    data = u
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(i)
+            } catch (_: Throwable) { }
+        } else if (videos.isNotEmpty()) {
+            playList(videos, 0)
+        } else if (audios.isNotEmpty()) {
+            playList(audios, 0)
         }
     }
 
@@ -2306,7 +2325,7 @@ class MainActivity : Activity() {
         bar.addView(sym("\u23EE", Color.WHITE) { Engine.prev(this) })
         miniPlay = sym("\u23F8", Color.WHITE) { Engine.toggle(this) }
         bar.addView(miniPlay)
-        bar.addView(sym("\u23ED", Color.WHITE) { Engine.next(this) })
+        bar.addView(sym("\u23ED", Color.WHITE) { Engine.next(this); curAdapter?.notifyDataSetChanged(); scrollListToCurrentMedia() })
         bar.addView(sym("\u2715", Color.WHITE) { Engine.stopAll(this) })
         bar.setOnClickListener { openNowPlaying() }
         bar.visibility = View.GONE
@@ -2461,8 +2480,6 @@ class MainActivity : Activity() {
                     .show()
                 true
             }
-            brandRow.isClickable = true
-            brandRow.setOnClickListener { openLatestMedia() }
             brandRow.isClickable = true
             brandRow.setOnClickListener { openLatestMedia() }
             head.addView(brandRow, LinearLayout.LayoutParams(0, WC, 1f))
@@ -2677,12 +2694,14 @@ class MainActivity : Activity() {
         val ad = makeAdapter(items, tc, ac)
         curAdapter = ad
         lv.adapter = ad
-        if (Engine.active && q.isEmpty()) scrollListToCurrentMedia()
-        if (Engine.active && q.isEmpty()) scrollListToCurrentMedia()
         if (q.isEmpty()) {
-            val saved = tabScrollPos[tab]
-            if (saved != null && saved.first < items.size) {
-                lv.setSelectionFromTop(saved.first, saved.second)
+            if (Engine.active) {
+                scrollListToCurrentMedia()
+            } else {
+                val saved = tabScrollPos[tab]
+                if (saved != null && saved.first < items.size) {
+                    lv.setSelectionFromTop(saved.first, saved.second)
+                }
             }
         }
         lv.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
