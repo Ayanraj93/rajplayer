@@ -2265,7 +2265,14 @@ open class PlayerActivity : Activity() {
             Prefs.setAudioModeSession(this, false)
             AudioActivity.audioModeSession = false
             CaptionController.resetToDefaultOff(Engine.mp?.player)
-            Engine.play(this, uris, names, idx, true)
+            val mp = Engine.ensure(this)
+            Engine.items.clear()
+            Engine.items.addAll(uris)
+            Engine.names.clear()
+            Engine.names.addAll(names)
+            Engine.isVideo = true
+            Engine.loadAt(this, idx)
+            mp.play()
             if (::layout.isInitialized) {
                 audioMode = false
                 audioModePanel.visibility = View.GONE

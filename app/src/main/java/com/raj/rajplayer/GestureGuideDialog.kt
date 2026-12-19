@@ -97,7 +97,7 @@ object GestureGuideDialog {
                     text = sb
                     textSize = 12.4f
                     setLineSpacing(dp(1).toFloat(), 1.05f)
-                    setPadding(0, dp(1.5), 0, dp(2))
+                    setPadding(0, dp(2), 0, dp(2))
                 }
                 sec.addView(rowTv)
             }
