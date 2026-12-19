@@ -251,6 +251,7 @@ object Engine {
             .setDetachSurfaceTimeoutMs(300L)
             .build()
         exo.setPriority(androidx.media3.common.C.PRIORITY_PLAYBACK)
+        PlaybackErrorUi.attach(app)
         exo.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 PerfBoost.updateVideoDimensions(videoSize.width, videoSize.height)
@@ -414,8 +415,12 @@ object Engine {
                 releaseLocks()
                 val detail = error.cause?.message?.take(120) ?: error.message?.take(120) ?: ""
                 val dav1dState = if (Dav1dLibrary.isAvailable()) "dav1d:on" else "dav1d:off"
-                videoDecoderName = "Error (${error.errorCodeName}, $dav1dState): $detail"
-                Toast.makeText(app, "Playback error: ${error.errorCodeName} ($dav1dState) $detail", Toast.LENGTH_LONG).show()
+                val curMedia = try { exo.currentMediaItem } catch (_: Throwable) { null }
+                val curUri = curMedia?.localConfiguration?.uri?.toString().orEmpty()
+                val curTitle = curMedia?.mediaMetadata?.title?.toString().orEmpty()
+                val (errEn, errHi) = PlaybackErrorUi.resolve(app, error, "$errText $detail", curUri, curTitle)
+                videoDecoderName = "$errEn / $errHi (${error.errorCodeName}, $dav1dState)"
+                PlaybackErrorUi.show(app, errEn, errHi)
                 notifyChanged()
             
                 if (!isVideo && items.size > 1 && consecutiveSkipErrors < items.size) {
