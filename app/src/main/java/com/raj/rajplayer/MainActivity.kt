@@ -153,6 +153,13 @@ class MainActivity : Activity() {
     // ================= lifecycle =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) {
+                handleBackAction()
+            }
+        }
         AppSecurity.enforce(this)
         if (LaunchPassLock.isLocked(this)) LaunchPassLock.crashNow()
         frame = FrameLayout(this)
@@ -235,20 +242,29 @@ class MainActivity : Activity() {
         showHome()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleBackAction() {
         if (!LaunchPassLock.isUnlocked(this)) { finishAffinity(); return }
         if (selectMode) {
             exitSelect()
         } else if (inSettings) {
             settingsY = 0
             showHome()
+        } else if (searchOn || query.isNotEmpty()) {
+            hideSearchKeyboard()
+            searchOn = false
+            query = ""
+            showHome()
         } else if (openFolder != null) {
             openFolder = null
             showHome()
         } else {
-            super.onBackPressed()
+            finishAfterTransition()
         }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        handleBackAction()
     }
 
     @Deprecated("Deprecated in Java")
@@ -416,6 +432,126 @@ class MainActivity : Activity() {
         b.setTextColor(contrast(ac))
         b.setOnClickListener { f() }
         return b
+    }
+
+    private fun hideSearchKeyboard() {
+        try {
+            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            val tok = currentFocus?.windowToken ?: window.decorView.windowToken
+            imm?.hideSoftInputFromWindow(tok, 0)
+        } catch (_: Throwable) { }
+    }
+
+    private fun searchLensIconView(
+        iconColor: Int,
+        iconDp: Int = 22,
+        padHDp: Int = 10,
+        padVDp: Int = 8,
+        onClick: (() -> Unit)? = null
+    ): View {
+        val v = object : View(this) {
+            private val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                color = iconColor
+            }
+            private val glintPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                color = (iconColor and 0x00FFFFFF) or (0x66 shl 24)
+            }
+            private val glintRect = android.graphics.RectF()
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = dp(iconDp) + paddingLeft + paddingRight
+                val h = dp(iconDp) + paddingTop + paddingBottom
+                setMeasuredDimension(
+                    View.resolveSize(w, widthMeasureSpec),
+                    View.resolveSize(h, heightMeasureSpec)
+                )
+            }
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val availW = (width - paddingLeft - paddingRight).toFloat()
+                val availH = (height - paddingTop - paddingBottom).toFloat()
+                val sz = minOf(availW, availH)
+                if (sz <= 2f) return
+                val ox = paddingLeft + (availW - sz) * 0.5f
+                val oy = paddingTop + (availH - sz) * 0.5f
+
+                val sw = (sz * 0.115f).coerceAtLeast(2.2f)
+                val cx = ox + sz * 0.43f
+                val cy = oy + sz * 0.43f
+                val r = sz * 0.30f
+
+                strokePaint.strokeWidth = sw
+                canvas.drawCircle(cx, cy, r, strokePaint)
+
+                val gr = r * 0.62f
+                glintPaint.strokeWidth = (sw * 0.62f).coerceAtLeast(1.4f)
+                glintRect.set(cx - gr, cy - gr, cx + gr, cy + gr)
+                canvas.drawArc(glintRect, 205f, 55f, false, glintPaint)
+
+                strokePaint.strokeWidth = sw * 1.18f
+                val hx1 = cx + r * 0.72f
+                val hy1 = cy + r * 0.72f
+                val hx2 = ox + sz * 0.88f
+                val hy2 = oy + sz * 0.88f
+                canvas.drawLine(hx1, hy1, hx2, hy2, strokePaint)
+            }
+        }
+        v.setPadding(dp(padHDp), dp(padVDp), dp(padHDp), dp(padVDp))
+        if (onClick != null) {
+            v.isClickable = true
+            v.isFocusable = true
+            v.setOnClickListener { onClick() }
+        }
+        return v
+    }
+
+    private fun closeCrossIconView(
+        iconColor: Int,
+        iconDp: Int = 16,
+        padDp: Int = 8,
+        onClick: () -> Unit
+    ): View {
+        val v = object : View(this) {
+            private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                color = iconColor
+            }
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = dp(iconDp) + paddingLeft + paddingRight
+                val h = dp(iconDp) + paddingTop + paddingBottom
+                setMeasuredDimension(
+                    View.resolveSize(w, widthMeasureSpec),
+                    View.resolveSize(h, heightMeasureSpec)
+                )
+            }
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val availW = (width - paddingLeft - paddingRight).toFloat()
+                val availH = (height - paddingTop - paddingBottom).toFloat()
+                val sz = minOf(availW, availH)
+                if (sz <= 2f) return
+                val ox = paddingLeft + (availW - sz) * 0.5f
+                val oy = paddingTop + (availH - sz) * 0.5f
+                p.strokeWidth = (sz * 0.13f).coerceAtLeast(2f)
+                val m = sz * 0.22f
+                canvas.drawLine(ox + m, oy + m, ox + sz - m, oy + sz - m, p)
+                canvas.drawLine(ox + sz - m, oy + m, ox + m, oy + sz - m, p)
+            }
+        }
+        v.setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
+        v.isClickable = true
+        v.isFocusable = true
+        v.setOnClickListener { onClick() }
+        return v
     }
 
     private fun globeIconView(
@@ -2277,9 +2413,12 @@ class MainActivity : Activity() {
                 true
             }
             head.addView(brandRow, LinearLayout.LayoutParams(0, WC, 1f))
-            head.addView(sym("\uD83D\uDD0D", ic) {
+            head.addView(searchLensIconView(if (searchOn) ac else ic, 22, 10, 8) {
                 searchOn = !searchOn
-                if (!searchOn) query = ""
+                if (!searchOn) {
+                    query = ""
+                    hideSearchKeyboard()
+                }
                 showHome()
             })
             head.addView(globeIconView(ic, 22, 10, 8) { streamDialog() })
@@ -2317,11 +2456,40 @@ class MainActivity : Activity() {
 
 
         if (searchOn && !conversionSelectMode) {
+            val searchBox = LinearLayout(this)
+            searchBox.orientation = LinearLayout.HORIZONTAL
+            searchBox.gravity = Gravity.CENTER_VERTICAL
+            searchBox.setPadding(dp(12), dp(2), dp(6), dp(2))
+            val sbBg = GradientDrawable().apply {
+                setColor((tc and 0x00FFFFFF) or (0x16 shl 24))
+                setStroke(dp(1), (ac and 0x00FFFFFF) or (0xCC shl 24))
+                cornerRadius = dp(24).toFloat()
+            }
+            searchBox.background = sbBg
+            if (rgbAcc) rgbTargets.add { c ->
+                sbBg.setStroke(dp(1), (c and 0x00FFFFFF) or (0xCC shl 24))
+            }
+
+            val boxIconColor = (tc and 0x00FFFFFF) or (0xB3 shl 24)
+            searchBox.addView(searchLensIconView(boxIconColor, 18, 2, 6, null))
+
             val se = EditText(this)
-            se.hint = "Search media..."
+            se.hint = "Search videos, music..."
+            se.textSize = 15f
+            se.background = null
+            se.setSingleLine(true)
+            se.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             se.setTextColor(tc)
-            se.setHintTextColor((tc and 0x00FFFFFF) or 0x77000000)
+            se.setHintTextColor((tc and 0x00FFFFFF) or (0x80 shl 24))
+            se.setPadding(dp(8), dp(9), dp(8), dp(9))
             se.setText(query)
+            se.setSelection(se.text?.length ?: 0)
+            se.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    hideSearchKeyboard()
+                    true
+                } else false
+            }
             se.addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) {
                     query = s?.toString() ?: ""
@@ -2331,7 +2499,32 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
             })
-            root.addView(se)
+            searchBox.addView(se, LinearLayout.LayoutParams(0, WC, 1f))
+
+            searchBox.addView(closeCrossIconView(boxIconColor, 16, 8) {
+                if (se.text?.isNotEmpty() == true) {
+                    se.setText("")
+                } else {
+                    hideSearchKeyboard()
+                    searchOn = false
+                    query = ""
+                    showHome()
+                }
+            })
+
+            val sblp = LinearLayout.LayoutParams(MP, WC)
+            sblp.setMargins(0, dp(2), 0, dp(8))
+            root.addView(searchBox, sblp)
+
+            if (query.isEmpty()) {
+                se.post {
+                    se.requestFocus()
+                    try {
+                        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                        imm?.showSoftInput(se, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                    } catch (_: Throwable) { }
+                }
+            }
         }
 
         listHolder = FrameLayout(this)
