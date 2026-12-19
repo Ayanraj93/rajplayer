@@ -10,6 +10,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -22,9 +23,9 @@ object GestureGuideDialog {
 
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(16))
+            setPadding(dp(16), dp(16), dp(16), dp(14))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#101522"))
+                setColor(Color.parseColor("#0F1524"))
                 cornerRadius = dp(18).toFloat()
                 setStroke(dp(2), Color.parseColor("#FF4081"))
             }
@@ -32,7 +33,7 @@ object GestureGuideDialog {
 
         val title = TextView(act).apply {
             text = "\u2728 Love Player Gesture Guide"
-            textSize = 19f
+            textSize = 18.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD740"))
             gravity = Gravity.CENTER_HORIZONTAL
@@ -40,39 +41,42 @@ object GestureGuideDialog {
         card.addView(title)
 
         val sub = TextView(act).apply {
-            text = "Master quick touch controls for ultra-smooth playback"
+            text = "Quick touch controls, captions & shortcuts"
             textSize = 12f
             setTextColor(Color.parseColor("#9FB0CC"))
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(3), 0, dp(12))
+            setPadding(0, dp(2), 0, dp(10))
         }
         card.addView(sub)
 
-        val scroll = ScrollView(act)
+        val scroll = ScrollView(act).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = ScrollView.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
         val body = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
 
         fun addSection(header: String, accentHex: String, rows: List<Triple<String, String, String>>) {
             val accent = Color.parseColor(accentHex)
             val sec = LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setPadding(dp(12), dp(9), dp(12), dp(9))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#171E30"))
+                    setColor(Color.parseColor("#161E31"))
                     cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), (accent and 0x00FFFFFF) or 0x77000000)
+                    setStroke(dp(1), (accent and 0x00FFFFFF) or 0x7A000000)
                 }
             }
             val secLp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(9) }
 
             val hTv = TextView(act).apply {
                 text = header
-                textSize = 13.5f
+                textSize = 13f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(accent)
-                setPadding(0, 0, 0, dp(6))
+                setPadding(0, 0, 0, dp(5))
             }
             sec.addView(hTv)
 
@@ -91,9 +95,9 @@ object GestureGuideDialog {
 
                 val rowTv = TextView(act).apply {
                     text = sb
-                    textSize = 12.8f
-                    setLineSpacing(dp(2).toFloat(), 1f)
-                    setPadding(0, dp(2), 0, dp(3))
+                    textSize = 12.4f
+                    setLineSpacing(dp(1).toFloat(), 1.05f)
+                    setPadding(0, dp(1.5), 0, dp(2))
                 }
                 sec.addView(rowTv)
             }
@@ -110,7 +114,8 @@ object GestureGuideDialog {
                 Triple("Horizontal Drag", "#00E676", "Smooth timeline seek"),
                 Triple("Left / Right Double Tap", "#FFAB40", "Skip backward / forward"),
                 Triple("Centre Double Tap", "#E040FB", "Show / hide all controls"),
-                Triple("Pinch (2 Fingers)", "#40C4FF", "Zoom video in or out")
+                Triple("Pinch (2 Fingers)", "#40C4FF", "Zoom video in or out"),
+                Triple("CC Icon", "#38BDF8", "Live Auto Caption (None / English / Hindi)")
             )
         )
 
@@ -125,35 +130,36 @@ object GestureGuideDialog {
         )
 
         addSection(
-            "\uD83C\uDFE0 MAIN SCREEN",
+            "\uD83C\uDFE0 MAIN SCREEN & SHORTCUTS",
             "#00E676",
             listOf(
-                Triple("Long Press \"Love Player\"", "#FFD54F", "Multi-select, Share, Stream & Convert to Audio"),
-                Triple("Settings Gear (\u2699)", "#E040FB", "Quick Customize Theme & App Settings")
+                Triple("Long Press \"Love Player\"", "#FFD54F", "Multi-select, Convert to Audio, Codec Info & Real CPU Info"),
+                Triple("App Icon Long Press", "#00E5FF", "Quick Codec Info shortcut (HW / SW decoders)"),
+                Triple("Fast-Scroll Roller", "#FFAB40", "Tap or drag to jump fast (color shifts on press)"),
+                Triple("Settings Gear (\u2699)", "#E040FB", "Customize Theme, Battery Usage & App Settings")
             )
         )
 
         scroll.addView(body)
-        val scrollLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        )
+        val maxH = (act.resources.displayMetrics.heightPixels * 0.62f).toInt().coerceAtLeast(dp(260))
+        val scrollLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH)
         card.addView(scroll, scrollLp)
 
         val btnRow = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
 
         var dlg: AlertDialog? = null
 
         val skipBtn = TextView(act).apply {
             text = "Skip"
-            textSize = 14.5f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FF7043"))
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(11), dp(18), dp(11))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#24FF7043"))
                 cornerRadius = dp(24).toFloat()
@@ -167,11 +173,11 @@ object GestureGuideDialog {
 
         val gotItBtn = TextView(act).apply {
             text = "Got it \u2713"
-            textSize = 14.5f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#061612"))
             gravity = Gravity.CENTER
-            setPadding(dp(20), dp(11), dp(20), dp(11))
+            setPadding(dp(18), dp(10), dp(18), dp(10))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#00E676"))
                 cornerRadius = dp(24).toFloat()
@@ -182,10 +188,10 @@ object GestureGuideDialog {
             }
         }
 
-        btnRow.addView(skipBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        btnRow.addView(skipBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(10)
         })
-        btnRow.addView(gotItBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f))
+        btnRow.addView(gotItBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f))
         card.addView(btnRow)
 
         val dialog = AlertDialog.Builder(act)
@@ -193,7 +199,13 @@ object GestureGuideDialog {
             .setOnCancelListener { onClosed() }
             .create()
         dlg = dialog
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(
+                (act.resources.displayMetrics.widthPixels * 0.94f).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
         dialog.show()
     }
 }
