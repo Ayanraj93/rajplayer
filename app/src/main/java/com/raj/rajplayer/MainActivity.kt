@@ -153,6 +153,8 @@ class MainActivity : Activity() {
     // ================= lifecycle =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DisplayHz.install(application)
+        DisplayHz.applyMaxHz(this)
         PlaybackErrorUi.attach(this)
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -1963,15 +1965,85 @@ class MainActivity : Activity() {
             "Size: big to small", "Size: small to big",
             "Length: long to short", "Length: short to long"
         )
-        AlertDialog.Builder(this)
-            .setTitle("Sort by")
-            .setItems(items) { _, i ->
-                Prefs.setSortMode(this, i / 2)
-                Prefs.setSortAsc(this, i % 2 == 1)
-                dirty = true
-                showHome()
+        val curMode = Prefs.sortMode(this).coerceIn(0, 3)
+        val curAsc = Prefs.sortAsc(this)
+        val curIdx = (curMode * 2 + if (curAsc) 1 else 0).coerceIn(0, items.lastIndex)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#0F1524"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(2), Color.parseColor("#00E5FF"))
             }
-            .show()
+        }
+
+        val titleTv = TextView(this).apply {
+            text = "Sort by"
+            textSize = 18.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFD740"))
+            setPadding(dp(4), 0, dp(4), dp(10))
+        }
+        card.addView(titleTv)
+
+        var dlg: AlertDialog? = null
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        for (i in items.indices) {
+            val active = (i == curIdx)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor(if (active) "#1E3A3A" else "#161E31"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.parseColor(if (active) "#00E676" else "#26314A"))
+                }
+                setOnClickListener {
+                    Prefs.setSortMode(this@MainActivity, i / 2)
+                    Prefs.setSortAsc(this@MainActivity, i % 2 == 1)
+                    dirty = true
+                    dlg?.dismiss()
+                    showHome()
+                }
+            }
+            val labelTv = TextView(this).apply {
+                text = items[i]
+                textSize = 14.5f
+                setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor(if (active) "#00E676" else "#E6EEFF"))
+            }
+            val tickTv = TextView(this).apply {
+                text = if (active) "\u2713" else ""
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#00E676"))
+            }
+            row.addView(labelTv, LinearLayout.LayoutParams(0, WC, 1f))
+            row.addView(tickTv)
+            listBox.addView(row, LinearLayout.LayoutParams(MP, WC).apply {
+                bottomMargin = if (i < items.lastIndex) dp(7) else 0
+            })
+        }
+
+        val scroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listBox)
+        }
+        card.addView(scroll, LinearLayout.LayoutParams(MP, WC))
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(card)
+            .create()
+        dlg = dialog
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), WC)
+        }
+        dialog.show()
     }
 
     // ================= list rows =================

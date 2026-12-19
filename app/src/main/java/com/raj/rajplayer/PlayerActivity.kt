@@ -1049,7 +1049,7 @@ open class PlayerActivity : Activity() {
 
     private fun showInfo() {
         if (Engine.items.isEmpty()) return
-        VideoInfo.show(this, Engine.cur(), Engine.title)
+        VideoInfo.show(this, Engine.cur(), Engine.title, showLiveStats = true)
     }
 
     private fun showMenu() {
@@ -1563,6 +1563,8 @@ open class PlayerActivity : Activity() {
     // ================= lifecycle =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DisplayHz.install(application)
+        DisplayHz.applyMaxHz(this)
         if (!LaunchPassLock.guardExternalActivity(this)) return
         val cont = intent.getBooleanExtra("cont", false) && Engine.active && Engine.isVideo
         var uris: List<Uri> = emptyList()

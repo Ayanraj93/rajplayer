@@ -133,6 +133,7 @@ object GestureGuideDialog {
             "\uD83C\uDFE0 MAIN SCREEN & SHORTCUTS",
             "#00E676",
             listOf(
+                Triple("Single Tap \"Love Player\"", "#00E676", "Resume or play latest video instantly"),
                 Triple("Long Press \"Love Player\"", "#FFD54F", "Multi-select, Convert to Audio, Codec Info & Real CPU Info"),
                 Triple("App Icon Long Press", "#00E5FF", "Quick Codec Info shortcut (HW / SW decoders)"),
                 Triple("Fast-Scroll Roller", "#FFAB40", "Tap or drag to jump fast (color shifts on press)"),

@@ -47,6 +47,10 @@ object CaptionController {
     private val sttExecutor = Executors.newSingleThreadExecutor()
     private val dlExecutor = Executors.newFixedThreadPool(2)
     private val pendingChunks = AtomicInteger(0)
+    @Volatile
+    private var lastVoiceActivityMs: Long = 0L
+    @Volatile
+    private var silenceFlushed: Boolean = false
 
     @Volatile
     private var overlayRef: WeakReference<TextView>? = null
@@ -602,28 +606,44 @@ object CaptionController {
                     if (liveAutoActive && pendingChunks.get() < 12) {
                         val pcm16k = downsampleTo16kMonoPcm16(data, len, sampleRate, channels, encoding)
                         if (pcm16k.isNotEmpty()) {
-                            pendingChunks.incrementAndGet()
-                            sttExecutor.execute {
-                                try {
-                                    if (!liveAutoActive) return@execute
-                                    val rec = voskRecognizer ?: return@execute
-                                    val isFinal = rec.acceptWaveForm(pcm16k, pcm16k.size)
-                                    val json = if (isFinal) rec.result else rec.partialResult
-                                    val key = if (isFinal) "text" else "partial"
-                                    val raw = JSONObject(json).optString(key, "").trim()
-                                    if (raw.isNotEmpty()) {
-                                        val clean = formatWordSafe(raw, 78)
-                                        val display = if (mode == Mode.HINGLISH) devaToHinglish(clean) else clean
-                                        if (display.isNotEmpty()) {
-                                            lastCueText = display
-                                            renderCurrentText()
-                                            mainHandler.removeCallbacks(idleClearRun)
-                                            mainHandler.postDelayed(idleClearRun, 4000L)
+                            val rms = computePcm16Rms(pcm16k)
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            val hasVoice = rms >= 260.0
+                            if (hasVoice) {
+                                lastVoiceActivityMs = now
+                                silenceFlushed = false
+                            }
+                            val withinTail = (now - lastVoiceActivityMs) <= 750L
+                            if (hasVoice || withinTail) {
+                                pendingChunks.incrementAndGet()
+                                sttExecutor.execute {
+                                    try {
+                                        if (!liveAutoActive) return@execute
+                                        val rec = voskRecognizer ?: return@execute
+                                        val isFinal = rec.acceptWaveForm(pcm16k, pcm16k.size)
+                                        val json = if (isFinal) rec.result else rec.partialResult
+                                        val key = if (isFinal) "text" else "partial"
+                                        val raw = JSONObject(json).optString(key, "").trim()
+                                        val filtered = filterCaptionNoise(raw, isFinal)
+                                        if (filtered.isNotEmpty()) {
+                                            val clean = formatWordSafe(filtered, 78)
+                                            val display = if (mode == Mode.HINGLISH) devaToHinglish(clean) else clean
+                                            if (display.isNotEmpty()) {
+                                                lastCueText = display
+                                                renderCurrentText()
+                                                mainHandler.removeCallbacks(idleClearRun)
+                                                mainHandler.postDelayed(idleClearRun, 3800L)
+                                            }
                                         }
+                                    } catch (_: Throwable) {
+                                    } finally {
+                                        pendingChunks.decrementAndGet()
                                     }
-                                } catch (_: Throwable) {
-                                } finally {
-                                    pendingChunks.decrementAndGet()
+                                }
+                            } else if (!silenceFlushed) {
+                                silenceFlushed = true
+                                sttExecutor.execute {
+                                    try { voskRecognizer?.reset() } catch (_: Throwable) { }
                                 }
                             }
                         }
@@ -637,6 +657,41 @@ object CaptionController {
                 }
             }
         }
+    }
+
+    private fun computePcm16Rms(pcm: ByteArray): Double {
+        val samples = pcm.size / 2
+        if (samples <= 0) return 0.0
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val s = ((hi shl 8) or lo).toShort().toDouble()
+            sumSq += s * s
+            i += 2
+        }
+        return kotlin.math.sqrt(sumSq / samples.toDouble())
+    }
+
+    private fun filterCaptionNoise(raw: String, isFinal: Boolean): String {
+        val words = raw.trim().split(Regex("\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return ""
+        if (!isFinal && words.size == 1 && words[0].length <= 1) return ""
+        val out = ArrayList<String>(words.size)
+        var repeatCount = 0
+        var prev = ""
+        for (w in words) {
+            if (w == prev) {
+                repeatCount++
+                if (repeatCount >= 2) continue
+            } else {
+                prev = w
+                repeatCount = 0
+            }
+            out.add(w)
+        }
+        return out.joinToString(" ")
     }
 
     private fun formatWordSafe(text: String, maxChars: Int): String {

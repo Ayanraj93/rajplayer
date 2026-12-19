@@ -1,5 +1,22 @@
 package com.raj.rajplayer
 
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Locale
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -194,10 +211,12 @@ object VideoInfo {
             var std = ""
             var range = ""
             var rot = 0
+            var videoTrackIdx = -1
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
                 val m = f.getString(MediaFormat.KEY_MIME) ?: ""
                 if (m.startsWith("video/") && vm.isEmpty()) {
+                    videoTrackIdx = i
                     vm = m
                     w = geti(f, MediaFormat.KEY_WIDTH)
                     h = geti(f, MediaFormat.KEY_HEIGHT)
@@ -245,6 +264,9 @@ object VideoInfo {
                     r.release()
                 }
             }
+            if (fps <= 0f && videoTrackIdx >= 0) {
+                fps = estimateFpsFromExtractor(ex, videoTrackIdx)
+            }
             if (rot == 90 || rot == 270) {
                 val t = w
                 w = h
@@ -273,115 +295,389 @@ object VideoInfo {
         }
     }
 
+    private fun estimateFpsFromExtractor(ex: MediaExtractor, trackIdx: Int): Float {
+        return try {
+            ex.selectTrack(trackIdx)
+            val times = ArrayList<Long>(36)
+            var steps = 0
+            while (steps < 56 && times.size < 32) {
+                val t = ex.sampleTime
+                if (t >= 0L) times.add(t)
+                if (!ex.advance()) break
+                steps++
+            }
+            if (times.size < 4) return 0f
+            times.sort()
+            val deltas = ArrayList<Long>(times.size)
+            for (k in 1 until times.size) {
+                val dt = times[k] - times[k - 1]
+                if (dt in 3_000L..250_000L) deltas.add(dt)
+            }
+            if (deltas.isEmpty()) return 0f
+            deltas.sort()
+            val medianUs = deltas[deltas.size / 2]
+            if (medianUs <= 0L) return 0f
+            val raw = (1_000_000.0 / medianUs.toDouble()).toFloat()
+            val stdRates = floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 48f, 50f, 59.94f, 60f, 90f, 120f, 144f, 240f)
+            for (sr in stdRates) {
+                if (kotlin.math.abs(raw - sr) <= sr * 0.015f) return sr
+            }
+            raw
+        } catch (_: Throwable) {
+            0f
+        }
+    }
+
     // ---------- details dialog ----------
+    private fun exactSizeLabel(b: Long): String = when {
+        b <= 0L -> "0 B"
+        b < 1000L -> "$b B"
+        b < 1_000_000L -> String.format(Locale.US, "%.2f KB", b / 1000.0)
+        b < 1_000_000_000L -> String.format(Locale.US, "%.2f MB", b / 1_000_000.0)
+        else -> String.format(Locale.US, "%.2f GB", b / 1_000_000_000.0)
+    }
+
     private fun basic(c: Context, u: Uri): Triple<Long, String, Long> {
         var size = 0L
         var path = ""
-        var date = 0L
+        var dateSec = 0L
         try {
             val proj = arrayOf(
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DATE_MODIFIED,
                 MediaStore.MediaColumns.DATE_ADDED
             )
             c.contentResolver.query(u, proj, null, null, null)?.use { q ->
                 if (q.moveToFirst()) {
                     size = q.getLong(0)
                     path = q.getString(1) ?: ""
-                    date = q.getLong(2)
+                    val mod = q.getLong(2)
+                    val add = q.getLong(3)
+                    dateSec = if (mod > 0L) mod else add
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try {
                 c.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { q ->
                     if (q.moveToFirst()) size = q.getLong(0)
                 }
-            } catch (e2: Exception) {
-            }
+            } catch (_: Exception) { }
         }
-        return Triple(size, path, date)
+        return Triple(size, path, dateSec)
     }
 
-    private fun describe(c: Context, u: Uri, name: String, i: Info): String {
-        val sb = StringBuilder()
-        sb.append("Name: ").append(name).append("\n")
+    private fun formatDateStr(sec: Long): String {
+        if (sec <= 0L) return ""
+        return try {
+            val ms = if (sec > 10_000_000_000L) sec else sec * 1000L
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun buildDetailsPairs(c: Context, u: Uri, name: String, i: Info): List<Pair<String, String>> {
+        val rows = ArrayList<Pair<String, String>>()
+        rows.add("Title" to name)
         val meta = basic(c, u)
-        if (meta.second.isNotEmpty()) sb.append("Location: ").append(meta.second).append("\n")
-        if (meta.first > 0) sb.append("Size: ").append(sizeLabel(meta.first)).append("\n")
-        if (i.durMs > 0) sb.append("Duration: ").append(durLabel(i.durMs)).append("\n")
+        if (meta.first > 0L) rows.add("Size" to exactSizeLabel(meta.first))
+        if (i.durMs > 0L) rows.add("Duration" to durLabel(i.durMs))
+        val dateStr = formatDateStr(meta.third)
+        if (dateStr.isNotEmpty()) rows.add("Date" to dateStr)
+        if (meta.second.isNotEmpty()) {
+            val fullPath = if (meta.second.startsWith("/")) {
+                meta.second.trimEnd('/')
+            } else {
+                "/storage/emulated/0/" + meta.second.trim('/')
+            }
+            rows.add("Path" to fullPath)
+        }
+        val mimeType = try { c.contentResolver.getType(u) } catch (_: Exception) { null }
+        if (!mimeType.isNullOrEmpty()) rows.add("Format" to mimeType)
         if (i.w > 0) {
-            sb.append("Resolution: ").append(i.w).append(" x ").append(i.h)
-                .append("  (").append(resLabel(i.w, i.h)).append(")\n")
-            if (i.fps > 0f) sb.append("Frame rate: ").append(fpsLabel(i.fps)).append(" fps\n")
-            sb.append("Video codec: ").append(codecName(i.vMime)).append("\n")
+            rows.add("Resolution" to "${i.w} x ${i.h}  (${resLabel(i.w, i.h)})")
+            if (i.fps > 0f) rows.add("Frame rate" to "${fpsLabel(i.fps)} fps")
+            rows.add("Video codec" to codecName(i.vMime))
             val vbl = bitrateLabel(i.vBitrate)
             if (vbl.isNotEmpty()) {
-                sb.append("Video bitrate: ").append(vbl).append("\n")
+                rows.add("Video bitrate" to vbl)
             } else if (meta.first > 0L && i.durMs > 0L) {
                 val estimated = (meta.first.toDouble() * 8_000.0 / i.durMs.toDouble()).toLong()
-                sb.append("Overall bitrate (estimated): ")
-                    .append(bitrateLabel(estimated)).append("\n")
+                rows.add("Overall bitrate" to bitrateLabel(estimated))
             }
-            sb.append("HDR: ").append(i.hdr).append("\n")
+            rows.add("HDR" to i.hdr)
             if (i.std.isNotEmpty() || i.range.isNotEmpty()) {
-                sb.append("Colour: ").append(i.std)
-                if (i.std.isNotEmpty() && i.range.isNotEmpty()) sb.append("  \u2022  ")
-                sb.append(i.range).append("\n")
+                val col = buildString {
+                    append(i.std)
+                    if (i.std.isNotEmpty() && i.range.isNotEmpty()) append("  \u2022  ")
+                    append(i.range)
+                }
+                rows.add("Colour" to col)
             }
-            if (i.rot != 0) sb.append("Rotation: ").append(i.rot).append("\u00B0\n")
+            if (i.rot != 0) rows.add("Rotation" to "${i.rot}\u00B0")
         }
         if (i.aMime.isNotEmpty()) {
-            sb.append("Audio: ").append(codecName(i.aMime))
-            if (i.aChannels > 0) sb.append("  \u2022  ").append(i.aChannels).append(" ch")
-            if (i.aRate > 0) sb.append("  \u2022  ").append(i.aRate / 1000.0).append(" kHz")
-            val abl = bitrateLabel(i.aBitrate)
-            if (abl.isNotEmpty()) sb.append("  \u2022  ").append(abl)
-            sb.append("\n")
-        }
-        val type = try {
-            c.contentResolver.getType(u)
-        } catch (e: Exception) {
-            null
-        }
-        if (type != null) sb.append("Type: ").append(type).append("\n")
-        if (meta.third > 0) sb.append("Added: ").append(DateFormat.getDateTimeInstance().format(Date(meta.third * 1000))).append("\n")
-        if (Engine.active && Engine.items.getOrNull(Engine.idx) == u) {
-            val activeDec = Engine.videoDecoderName
-            val activeFps = if (Engine.liveRenderedFps > 0.5f) Engine.liveRenderedFps else Engine.liveSourceFps
-            val dropsNow = Engine.droppedFrames
-            if (!activeDec.isNullOrBlank() || activeFps > 0f || dropsNow > 0L) {
-                sb.append("\n")
-                sb.append(formatLiveTelemetry(activeDec, activeFps, dropsNow, compact = false)).append("\n")
+            val aud = buildString {
+                append(codecName(i.aMime))
+                if (i.aChannels > 0) append("  \u2022  ").append(i.aChannels).append(" ch")
+                if (i.aRate > 0) append("  \u2022  ").append(String.format(Locale.US, "%.1f kHz", i.aRate / 1000.0))
+                val abl = bitrateLabel(i.aBitrate)
+                if (abl.isNotEmpty()) append("  \u2022  ").append(abl)
             }
+            rows.add("Audio" to aud)
         }
-        if (i.w == 0 && i.aMime.isEmpty()) sb.append("\n(Detailed info is not available for this source)")
-        return sb.toString().trim()
+        if (i.w == 0 && i.aMime.isEmpty()) {
+            rows.add("Info" to "Detailed stream info is not available for this source")
+        }
+        return rows
+    }
+
+    private fun pairsToSpannable(rows: List<Pair<String, String>>): SpannableStringBuilder {
+        val sb = SpannableStringBuilder()
+        for ((idx, pair) in rows.withIndex()) {
+            if (idx > 0) sb.append("\n")
+            val kStart = sb.length
+            sb.append(pair.first).append(": ")
+            sb.setSpan(ForegroundColorSpan(Color.parseColor("#38BDF8")), kStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), kStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val vStart = sb.length
+            sb.append(pair.second)
+            sb.setSpan(ForegroundColorSpan(Color.parseColor("#F1F5F9")), vStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return sb
+    }
+
+    private fun pairsToPlainText(rows: List<Pair<String, String>>): String =
+        rows.joinToString("\n") { "${it.first}: ${it.second}" }
+
+    private fun buildLiveStatsSpannable(act: Activity): Pair<SpannableStringBuilder, String> {
+        val dec = Engine.videoDecoderName.ifBlank { "Initializing..." }
+        val decType = classifyDecoder(dec)
+        val rendered = Engine.liveRenderedFps
+        val source = Engine.liveSourceFps
+        val liveFpsText = when {
+            rendered > 0.5f -> String.format(Locale.US, "%.1f fps", rendered)
+            source > 0.5f -> String.format(Locale.US, "%.1f fps (src)", source)
+            else -> "Measuring..."
+        }
+        val drops = Engine.droppedFrames
+        val maxHz = DisplayHz.currentMaxHz(act)
+        val hzStr = String.format(Locale.US, "%.0f Hz", maxHz)
+
+        val rows = listOf(
+            "Decoder" to "$dec ($decType)",
+            "Live FPS" to liveFpsText,
+            "Dropped frames" to "$drops",
+            "Display" to hzStr
+        )
+        val sb = SpannableStringBuilder()
+        val hStart = sb.length
+        sb.append("\u26A1 LIVE PLAYBACK\n")
+        sb.setSpan(ForegroundColorSpan(Color.parseColor("#00E676")), hStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(StyleSpan(Typeface.BOLD), hStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        for ((idx, pair) in rows.withIndex()) {
+            if (idx > 0) sb.append("\n")
+            val kStart = sb.length
+            sb.append(pair.first).append(": ")
+            sb.setSpan(ForegroundColorSpan(Color.parseColor("#FFD54F")), kStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), kStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val vStart = sb.length
+            sb.append(pair.second)
+            val valColor = if (pair.first == "Dropped frames" && drops > 0L) {
+                Color.parseColor("#FF7043")
+            } else {
+                Color.parseColor("#E6EEFF")
+            }
+            sb.setSpan(ForegroundColorSpan(valColor), vStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val plain = "LIVE PLAYBACK\n" + rows.joinToString("\n") { "${it.first}: ${it.second}" }
+        return sb to plain
     }
 
     private fun copy(a: Activity, text: String) {
         try {
             val cm = a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("RajPlayer details", text))
+            cm.setPrimaryClip(ClipData.newPlainText("Love Player details", text))
             Toast.makeText(a, "Copied", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-        }
+        } catch (_: Exception) { }
     }
 
-    fun show(a: Activity, u: Uri, name: String) {
+    fun show(a: Activity, u: Uri, name: String, showLiveStats: Boolean = false) {
         Toast.makeText(a, "Loading details...", Toast.LENGTH_SHORT).show()
         val app = a.applicationContext
         Thread {
             val info = probe(app, u)
-            val txt = describe(app, u, name, info)
+            val rows = buildDetailsPairs(app, u, name, info)
+            val plainDetails = pairsToPlainText(rows)
+            val richDetails = pairsToSpannable(rows)
             a.runOnUiThread {
-                if (!a.isFinishing) {
-                    AlertDialog.Builder(a)
-                        .setTitle("Details")
-                        .setMessage(txt)
-                        .setPositiveButton("OK", null)
-                        .setNeutralButton("Copy") { _, _ -> copy(a, txt) }
-                        .show()
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                val d = a.resources.displayMetrics.density
+                fun dp(v: Int) = (v * d).toInt()
+
+                val card = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16), dp(14), dp(16), dp(12))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#0F1524"))
+                        cornerRadius = dp(18).toFloat()
+                        setStroke(dp(2), Color.parseColor(if (showLiveStats) "#00E5FF" else "#FF4081"))
+                    }
                 }
+
+                val titleTv = TextView(a).apply {
+                    text = if (showLiveStats) "Video Info (Live)" else "File Details"
+                    textSize = 18f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#FFD740"))
+                }
+                card.addView(titleTv)
+
+                val hintTv = TextView(a).apply {
+                    text = "Long-press any text to select & copy part"
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(0, dp(2), 0, dp(10))
+                }
+                card.addView(hintTv)
+
+                val scroll = ScrollView(a).apply {
+                    isVerticalScrollBarEnabled = true
+                }
+                val content = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+
+                val detailsTv = TextView(a).apply {
+                    text = richDetails
+                    textSize = 13.5f
+                    setLineSpacing(dp(3).toFloat(), 1.05f)
+                    setTextIsSelectable(true)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#161E31"))
+                        cornerRadius = dp(12).toFloat()
+                        setStroke(dp(1), Color.parseColor("#2A3654"))
+                    }
+                }
+                content.addView(detailsTv, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+
+                var liveTv: TextView? = null
+                var livePlainRef = ""
+                if (showLiveStats) {
+                    val initLive = buildLiveStatsSpannable(a)
+                    livePlainRef = initLive.second
+                    liveTv = TextView(a).apply {
+                        text = initLive.first
+                        textSize = 13.2f
+                        setLineSpacing(dp(3).toFloat(), 1.05f)
+                        setTextIsSelectable(true)
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#11222A"))
+                            cornerRadius = dp(12).toFloat()
+                            setStroke(dp(1), Color.parseColor("#00E676"))
+                        }
+                    }
+                    content.addView(liveTv, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(10) })
+                }
+
+                scroll.addView(content)
+                val maxH = (a.resources.displayMetrics.heightPixels * 0.62f).toInt().coerceAtLeast(dp(220))
+                card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    weight = 1f
+                })
+                // Cap ScrollView height cleanly so buttons always remain visible
+                scroll.post {
+                    if (scroll.height > maxH) {
+                        scroll.layoutParams = scroll.layoutParams.apply { height = maxH }
+                    }
+                }
+
+                val btnRow = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(12), 0, 0)
+                }
+
+                var dlg: AlertDialog? = null
+
+                val copyBtn = TextView(a).apply {
+                    text = "Copy All"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#00E5FF"))
+                    gravity = Gravity.CENTER
+                    setPadding(dp(16), dp(10), dp(16), dp(10))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#2200E5FF"))
+                        cornerRadius = dp(22).toFloat()
+                        setStroke(dp(1), Color.parseColor("#00E5FF"))
+                    }
+                    setOnClickListener {
+                        val full = if (showLiveStats && livePlainRef.isNotEmpty()) {
+                            plainDetails + "\n\n" + livePlainRef
+                        } else {
+                            plainDetails
+                        }
+                        copy(a, full)
+                    }
+                }
+
+                val okBtn = TextView(a).apply {
+                    text = "OK"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#061612"))
+                    gravity = Gravity.CENTER
+                    setPadding(dp(18), dp(10), dp(18), dp(10))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#00E676"))
+                        cornerRadius = dp(22).toFloat()
+                    }
+                    setOnClickListener { dlg?.dismiss() }
+                }
+
+                btnRow.addView(copyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10)
+                })
+                btnRow.addView(okBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                card.addView(btnRow)
+
+                val h = Handler(Looper.getMainLooper())
+                val liveTick = object : Runnable {
+                    override fun run() {
+                        val tv = liveTv ?: return
+                        if (a.isFinishing || a.isDestroyed || dlg?.isShowing != true) return
+                        val res = buildLiveStatsSpannable(a)
+                        livePlainRef = res.second
+                        if (!tv.hasSelection()) {
+                            tv.text = res.first
+                        }
+                        h.postDelayed(this, 500L)
+                    }
+                }
+
+                val dialog = AlertDialog.Builder(a)
+                    .setView(card)
+                    .setOnDismissListener { h.removeCallbacks(liveTick) }
+                    .create()
+                dlg = dialog
+                dialog.window?.apply {
+                    setBackgroundDrawableResource(android.R.color.transparent)
+                    setLayout(
+                        (a.resources.displayMetrics.widthPixels * 0.94f).toInt(),
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                }
+                dialog.show()
+                if (showLiveStats) h.postDelayed(liveTick, 500L)
             }
         }.start()
     }
