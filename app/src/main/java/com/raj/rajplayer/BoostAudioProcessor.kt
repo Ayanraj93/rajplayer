@@ -13,6 +13,9 @@ import kotlin.math.tanh
 class BoostAudioProcessor : BaseAudioProcessor() {
 
     companion object {
+        @Volatile
+        var pcmTap: ((ByteArray, Int, Int, Int, Int) -> Unit)? = null
+
         private const val KNEE = 0.78f
         private const val HEADROOM = 0.17f // Smooth ceiling at 0.95f (zero harsh digital clipping)
     }
@@ -61,6 +64,16 @@ class BoostAudioProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
+
+        val tap = pcmTap
+        if (tap != null) {
+            try {
+                val dup = inputBuffer.duplicate()
+                val copy = ByteArray(remaining)
+                dup.get(copy)
+                tap(copy, remaining, inputAudioFormat.sampleRate, inputAudioFormat.channelCount, inputAudioFormat.encoding)
+            } catch (_: Throwable) { }
+        }
 
         val drive = driveGain
         val out = replaceOutputBuffer(remaining)

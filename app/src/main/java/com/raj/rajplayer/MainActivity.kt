@@ -1375,21 +1375,39 @@ class MainActivity : Activity() {
     // ================= play =================
     private fun playList(list: List<V>, index: Int) {
         if (index < 0 || index >= list.size) return
+        hideSearchKeyboard()
         saveListScroll()
         Prefs.setAudioModeSession(this, false)
         AudioActivity.audioModeSession = false
         val cur = list[index]
         val aud = isAudio(cur.uri)
-        val q = list.filter { isAudio(it.uri) == aud }
-        val qi = q.indexOfFirst { it.uri == cur.uri }
+        val fullQ = list.filter { isAudio(it.uri) == aud }
+        val rawQi = fullQ.indexOfFirst { it.uri == cur.uri }.coerceAtLeast(0)
+        // Cap Intent queue window to prevent Android Binder TransactionTooLargeException crash
+        val maxWindow = 250
+        val start = (rawQi - maxWindow / 2).coerceAtLeast(0)
+        val end = (start + maxWindow).coerceAtMost(fullQ.size)
+        val q = fullQ.subList(start, end)
+        val qi = (rawQi - start).coerceIn(0, (q.size - 1).coerceAtLeast(0))
         val cls: Class<*> = if (aud) AudioActivity::class.java else Orient.videoClass(this, cur.uri)
-        val i = Intent(this, cls)
-        i.data = cur.uri
-        i.putStringArrayListExtra("list", ArrayList(q.map { it.uri.toString() }))
-        i.putStringArrayListExtra("names", ArrayList(q.map { it.name }))
-        i.putExtra("idx", qi)
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(i)
+        val i = Intent(this, cls).apply {
+            data = cur.uri
+            putStringArrayListExtra("list", ArrayList(q.map { it.uri.toString() }))
+            putStringArrayListExtra("names", ArrayList(q.map { it.name }))
+            putExtra("idx", qi)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        try {
+            startActivity(i)
+        } catch (_: Throwable) {
+            try {
+                val fb = Intent(this, if (aud) AudioActivity::class.java else PlayerActivity::class.java).apply {
+                    data = cur.uri
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(fb)
+            } catch (_: Throwable) { }
+        }
     }
 
     private fun openNowPlaying() {
@@ -2644,7 +2662,7 @@ class MainActivity : Activity() {
             }
         })
         lv.setOnItemClickListener { _, _, i, _ ->
-            val chosen = items[i]
+            val chosen = items.getOrNull(i) ?: return@setOnItemClickListener
             if (chosen.tag.startsWith("F:")) {
                 if (!selectMode) {
                     openFolder = chosen.tag.substring(2)
@@ -2653,7 +2671,9 @@ class MainActivity : Activity() {
             } else if (selectMode) {
                 toggleSel(chosen.uri)
             } else {
-                playList(shown, shown.indexOfFirst { it.uri == chosen.uri })
+                val snap = shown.toList()
+                val idx = snap.indexOfFirst { it.uri == chosen.uri }
+                if (idx >= 0) playList(snap, idx)
             }
         }
         lv.onItemLongClickListener = AdapterView.OnItemLongClickListener { _, _, i, _ ->

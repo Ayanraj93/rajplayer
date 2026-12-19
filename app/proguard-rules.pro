@@ -23,3 +23,10 @@
 -dontwarn javax.annotation.**
 -dontwarn com.google.j2objc.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
+
+# Keep Vosk & JNA for offline live auto-captions
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-dontwarn org.vosk.**
+-dontwarn com.sun.jna.**

@@ -2255,6 +2255,29 @@ open class PlayerActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!intent.getBooleanExtra("cont", false) && intent.data != null) {
+            val u0 = intent.data!!
+            val l = intent.getStringArrayListExtra("list")
+            val uris = if (l != null && l.isNotEmpty()) l.map { Uri.parse(it) } else listOf(u0)
+            val nm = intent.getStringArrayListExtra("names")
+            val names = if (nm != null && nm.size == uris.size) nm.toList() else emptyList()
+            val idx = intent.getIntExtra("idx", 0).coerceIn(0, (uris.size - 1).coerceAtLeast(0))
+            Prefs.setAudioModeSession(this, false)
+            AudioActivity.audioModeSession = false
+            CaptionController.resetToDefaultOff(Engine.mp?.player)
+            Engine.play(this, uris, names, idx, true)
+            if (::layout.isInitialized) {
+                audioMode = false
+                audioModePanel.visibility = View.GONE
+                layout.visibility = View.VISIBLE
+                touchView.visibility = View.VISIBLE
+                atomic?.visibility = View.VISIBLE
+                attachVideo()
+                syncSpeedFromEngine()
+                showControls()
+            }
+            return
+        }
         if (intent.getBooleanExtra("returnToVideo", false)) {
             Prefs.setAudioModeSession(this, false)
             AudioActivity.audioModeSession = false

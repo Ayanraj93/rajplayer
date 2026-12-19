@@ -14,7 +14,7 @@ android {
 
     defaultConfig {
         applicationId = "com.raj.rajplayer"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 35
         versionCode = 18
         versionName = "1.4-media3"
@@ -92,6 +92,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    implementation("com.alphacephei:vosk-android:0.3.47")
     // LGPL LAME 3.100 Prefab package; built for Android native ABIs.
     implementation("com.fpliu.ndk.pkg.prefab.android.21:lame:3.100")
 }
