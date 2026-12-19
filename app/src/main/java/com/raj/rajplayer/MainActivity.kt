@@ -897,35 +897,25 @@ class MainActivity : Activity() {
     }
 
     // Video List file size: B / KB / MB / GB.
-    private fun sizeStr(b: Long): String = when {
+    private fun formatExactSize(b: Long): String = when {
         b <= 0L -> "0 B"
-        b < 1024L -> "$b B"
-        b < 1048576L -> String.format("%.1f KB", b / 1024.0)
-        b < 1073741824L -> String.format("%.1f MB", b / 1048576.0)
-        else -> String.format("%.1f GB", b / 1073741824.0)
+        b < 1000L -> "$b B"
+        b < 1_000_000L -> String.format(java.util.Locale.US, "%.2f KB", b / 1000.0)
+        b < 1_000_000_000L -> String.format(java.util.Locale.US, "%.2f MB", b / 1_000_000.0)
+        else -> String.format(java.util.Locale.US, "%.2f GB", b / 1_000_000_000.0)
     }
 
+    private fun sizeStr(b: Long): String = formatExactSize(b)
+
     // Audio-only size label. Keep sizeStr() unchanged so Video List appearance stays identical.
-    private fun audioSizeStr(b: Long): String = when {
-        b <= 0L -> "0 B"
-        b < 1024L -> "$b B"
-        b < 1048576L -> String.format("%.1f KB", b / 1024.0)
-        b < 1073741824L -> String.format("%.1f MB", b / 1048576.0)
-        else -> String.format("%.1f GB", b / 1073741824.0)
-    }
+    private fun audioSizeStr(b: Long): String = formatExactSize(b)
 
     private fun audioFormat(name: String): String {
         val ext = name.substringAfterLast('.', "").uppercase()
         return if (ext.isBlank()) "AUDIO" else ext
     }
 
-    private fun videoSizeStr(b: Long): String = when {
-        b <= 0L -> "0 B"
-        b < 1024L -> "$b B"
-        b < 1048576L -> String.format("%.1f KB", b / 1024.0)
-        b < 1073741824L -> String.format("%.1f MB", b / 1048576.0)
-        else -> String.format("%.1f GB", b / 1073741824.0)
-    }
+    private fun videoSizeStr(b: Long): String = formatExactSize(b)
 
     private fun videoFormat(name: String): String {
         val ext = name.substringAfterLast('.', "").uppercase()

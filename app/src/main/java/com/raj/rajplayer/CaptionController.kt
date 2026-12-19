@@ -6,8 +6,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.widget.ProgressBar
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
@@ -28,12 +28,13 @@ import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 
 @OptIn(UnstableApi::class)
 object CaptionController {
 
-    enum class Mode { NONE, ENGLISH, HINDI }
+    enum class Mode { NONE, ENGLISH, HINDI, HINGLISH }
 
     private const val MODEL_URL_EN = "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
     private const val MODEL_URL_HI = "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip"
@@ -45,6 +46,7 @@ object CaptionController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sttExecutor = Executors.newSingleThreadExecutor()
     private val dlExecutor = Executors.newSingleThreadExecutor()
+    private val pendingChunks = AtomicInteger(0)
 
     @Volatile
     private var overlayRef: WeakReference<TextView>? = null
@@ -55,8 +57,15 @@ object CaptionController {
 
     private var voskModel: Model? = null
     private var voskRecognizer: Recognizer? = null
-    private var loadedLang: Mode = Mode.NONE
+    private var loadedModelLang: Mode = Mode.NONE
     private val downloading = AtomicBoolean(false)
+
+    private val idleClearRun = Runnable {
+        if (liveAutoActive) {
+            lastCueText = ""
+            renderCurrentText()
+        }
+    }
 
     fun bindView(tv: TextView) {
         overlayRef = WeakReference(tv)
@@ -69,10 +78,21 @@ object CaptionController {
         }
     }
 
+    fun onSeek() {
+        if (!liveAutoActive) return
+        lastCueText = ""
+        mainHandler.removeCallbacks(idleClearRun)
+        renderCurrentText()
+        sttExecutor.execute {
+            try { voskRecognizer?.reset() } catch (_: Throwable) { }
+        }
+    }
+
     fun resetToDefaultOff(player: ExoPlayer?) {
         mode = Mode.NONE
         stopLiveAuto()
         lastCueText = ""
+        mainHandler.removeCallbacks(idleClearRun)
         try {
             player?.let { p ->
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -87,6 +107,7 @@ object CaptionController {
     private fun stopLiveAuto() {
         liveAutoActive = false
         BoostAudioProcessor.pcmTap = null
+        mainHandler.removeCallbacks(idleClearRun)
         sttExecutor.execute {
             try { voskRecognizer?.close() } catch (_: Throwable) { }
             voskRecognizer = null
@@ -125,7 +146,8 @@ object CaptionController {
         val items = arrayOf(
             if (mode == Mode.NONE) "None (Off)  \u2713" else "None (Off)",
             (if (enReady) "English (Offline Ready)" else "English (Auto Caption)") + (if (mode == Mode.ENGLISH) "  \u2713" else ""),
-            (if (hiReady) "\u0939\u093F\u0902\u0926\u0940 / Hindi (Offline Ready)" else "\u0939\u093F\u0902\u0926\u0940 / Hindi (Auto Caption)") + (if (mode == Mode.HINDI) "  \u2713" else "")
+            (if (hiReady) "\u0939\u093F\u0902\u0926\u0940 / Hindi (Offline Ready)" else "\u0939\u093F\u0902\u0926\u0940 / Hindi (Auto Caption)") + (if (mode == Mode.HINDI) "  \u2713" else ""),
+            (if (hiReady) "Hinglish (Hindi \u2192 English letters)" else "Hinglish (Auto Caption)") + (if (mode == Mode.HINGLISH) "  \u2713" else "")
         )
         AlertDialog.Builder(activity)
             .setTitle("Auto Captions / \u0915\u0948\u092A\u094D\u0936\u0928")
@@ -143,6 +165,7 @@ object CaptionController {
                     }
                     1 -> selectLanguage(activity, player, Mode.ENGLISH)
                     2 -> selectLanguage(activity, player, Mode.HINDI)
+                    3 -> selectLanguage(activity, player, Mode.HINGLISH)
                 }
             }
             .show()
@@ -154,69 +177,76 @@ object CaptionController {
             return
         }
 
-        // 1. Prefer embedded subtitle track if present in the video
-        val groups = player.currentTracks.groups
-        var matchedGroupIdx = -1
-        var matchedTrackIdx = -1
-        for (gi in groups.indices) {
-            val g = groups[gi]
-            if (g.type != C.TRACK_TYPE_TEXT) continue
-            for (ti in 0 until g.length) {
-                val fmt = g.getTrackFormat(ti)
-                val lang = (fmt.language ?: "").lowercase(Locale.US)
-                val label = (fmt.label ?: "").lowercase(Locale.US)
-                val hit = when (target) {
-                    Mode.ENGLISH -> lang == "en" || lang.startsWith("en-") || lang.startsWith("en_") ||
-                        lang == "eng" || label.contains("english") || label.contains("eng")
-                    Mode.HINDI -> lang == "hi" || lang.startsWith("hi-") || lang.startsWith("hi_") ||
-                        lang == "hin" || label.contains("hindi") || label.contains("hin") ||
-                        label.contains("\u0939\u093F\u0902\u0926") || label.contains("\u0939\u093F\u0928\u094D\u0926")
-                    Mode.NONE -> false
+        if (target == Mode.ENGLISH || target == Mode.HINDI) {
+            val groups = player.currentTracks.groups
+            var matchedGroupIdx = -1
+            var matchedTrackIdx = -1
+            for (gi in groups.indices) {
+                val g = groups[gi]
+                if (g.type != C.TRACK_TYPE_TEXT) continue
+                for (ti in 0 until g.length) {
+                    val fmt = g.getTrackFormat(ti)
+                    val lang = (fmt.language ?: "").lowercase(Locale.US)
+                    val label = (fmt.label ?: "").lowercase(Locale.US)
+                    val hit = when (target) {
+                        Mode.ENGLISH -> lang == "en" || lang.startsWith("en-") || lang.startsWith("en_") ||
+                            lang == "eng" || label.contains("english") || label.contains("eng")
+                        Mode.HINDI -> lang == "hi" || lang.startsWith("hi-") || lang.startsWith("hi_") ||
+                            lang == "hin" || label.contains("hindi") || label.contains("hin") ||
+                            label.contains("\u0939\u093F\u0902\u0926") || label.contains("\u0939\u093F\u0928\u094D\u0926")
+                        else -> false
+                    }
+                    if (hit) {
+                        matchedGroupIdx = gi
+                        matchedTrackIdx = ti
+                        break
+                    }
                 }
-                if (hit) {
-                    matchedGroupIdx = gi
-                    matchedTrackIdx = ti
-                    break
-                }
+                if (matchedGroupIdx >= 0) break
             }
-            if (matchedGroupIdx >= 0) break
+
+            if (matchedGroupIdx >= 0) {
+                stopLiveAuto()
+                val group = groups[matchedGroupIdx]
+                val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(matchedTrackIdx))
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .addOverride(override)
+                    .build()
+                mode = target
+                renderCurrentText()
+                showEnabledPill(activity, target, false)
+                return
+            }
         }
 
-        if (matchedGroupIdx >= 0) {
-            stopLiveAuto()
-            val group = groups[matchedGroupIdx]
-            val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(matchedTrackIdx))
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .addOverride(override)
-                .build()
-            mode = target
-            renderCurrentText()
-            showEnabledPill(activity, target, false)
-            return
-        }
-
-        // 2. Otherwise start Live Offline Auto Caption (Android 9-16)
-        val modelDir = findModelDir(activity, target)
+        val modelLang = if (target == Mode.HINGLISH) Mode.HINDI else target
+        val modelDir = findModelDir(activity, modelLang)
         if (modelDir != null) {
-            startLiveAuto(activity, player, target, modelDir)
+            startLiveAuto(activity, player, target, modelLang, modelDir)
         } else {
-            promptDownloadModel(activity, player, target)
+            promptDownloadModel(activity, player, target, modelLang)
         }
     }
 
     private fun showEnabledPill(activity: Activity, target: Mode, isAuto: Boolean) {
-        if (target == Mode.ENGLISH) {
-            PlaybackErrorUi.show(
+        when (target) {
+            Mode.ENGLISH -> PlaybackErrorUi.show(
                 activity,
                 if (isAuto) "Live Auto Caption: English" else "Captions: English",
                 if (isAuto) "\u0932\u093E\u0907\u0935 \u0907\u0902\u0917\u094D\u0932\u093F\u0936 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942" else "\u0907\u0902\u0917\u094D\u0932\u093F\u0936 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942",
                 0xFF22C55E.toInt(),
                 0xFFFACC15.toInt()
             )
-        } else {
-            PlaybackErrorUi.show(
+            Mode.HINGLISH -> PlaybackErrorUi.show(
+                activity,
+                "Live Auto Caption: Hinglish",
+                "\u0939\u093F\u0902\u0926\u0940 \u0906\u0935\u093E\u091C\u093C \u2192 English \u0932\u0947\u091F\u0930\u094D\u0938 \u091A\u093E\u0932\u0942",
+                0xFF22C55E.toInt(),
+                0xFFFACC15.toInt()
+            )
+            else -> PlaybackErrorUi.show(
                 activity,
                 if (isAuto) "Live Auto Caption: Hindi" else "Captions: Hindi",
                 if (isAuto) "\u0932\u093E\u0907\u0935 \u0939\u093F\u0902\u0926\u0940 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942" else "\u0939\u093F\u0902\u0926\u0940 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942",
@@ -226,43 +256,42 @@ object CaptionController {
         }
     }
 
-    private fun modelRoot(ctx: Context, target: Mode): File {
-        val code = if (target == Mode.ENGLISH) "en" else "hi"
+    private fun modelRoot(ctx: Context, modelLang: Mode): File {
+        val code = if (modelLang == Mode.ENGLISH) "en" else "hi"
         return File(ctx.filesDir, "vosk_models/$code")
     }
 
-    private fun findModelDir(ctx: Context, target: Mode): File? {
-        val root = modelRoot(ctx, target)
+    private fun findModelDir(ctx: Context, modelLang: Mode): File? {
+        val root = modelRoot(ctx, modelLang)
         if (!root.exists()) return null
         if (File(root, "am").exists() && File(root, "conf").exists()) return root
-        val sub = root.listFiles()?.firstOrNull { it.isDirectory && File(it, "am").exists() }
-        return sub
+        return root.listFiles()?.firstOrNull { it.isDirectory && File(it, "am").exists() }
     }
 
-    private fun promptDownloadModel(activity: Activity, player: ExoPlayer, target: Mode) {
+    private fun promptDownloadModel(activity: Activity, player: ExoPlayer, target: Mode, modelLang: Mode) {
         if (downloading.get()) {
             PlaybackErrorUi.show(activity, "Download in progress...", "\u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u091A\u0932 \u0930\u0939\u093E \u0939\u0948...")
             return
         }
-        val langName = if (target == Mode.ENGLISH) "English (~36 MB)" else "\u0939\u093F\u0902\u0926\u0940 / Hindi (~42 MB)"
+        val langName = if (modelLang == Mode.ENGLISH) "English (~36 MB)" else "\u0939\u093F\u0902\u0926\u0940 / Hindi (~42 MB)"
         AlertDialog.Builder(activity)
             .setTitle("Download Offline Caption Pack")
             .setMessage(
                 "One-time download for $langName.\n" +
-                "After download, Live Auto Captions work 100% offline on Android 9–16 without mic.\n\n" +
+                "After download, Live Auto Captions work 100% offline on Android 9\u201316 without mic.\n\n" +
                 "\u090F\u0915 \u092C\u093E\u0930 \u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u0915\u0947 \u092C\u093E\u0926 \u0932\u093E\u0907\u0935 \u0915\u0948\u092A\u094D\u0936\u0928 100% \u0911\u092B\u093C\u0932\u093E\u0907\u0928 \u091A\u0932\u0947\u0917\u093E\u0964"
             )
             .setPositiveButton("Download") { _, _ ->
-                downloadAndStart(activity, player, target)
+                downloadAndStart(activity, player, target, modelLang)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun downloadAndStart(activity: Activity, player: ExoPlayer, target: Mode) {
+    private fun downloadAndStart(activity: Activity, player: ExoPlayer, target: Mode, modelLang: Mode) {
         if (!downloading.compareAndSet(false, true)) return
-        val urlStr = if (target == Mode.ENGLISH) MODEL_URL_EN else MODEL_URL_HI
-        val destDir = modelRoot(activity, target)
+        val urlStr = if (modelLang == Mode.ENGLISH) MODEL_URL_EN else MODEL_URL_HI
+        val destDir = modelRoot(activity, modelLang)
 
         val statusTv = TextView(activity).apply {
             text = "Downloading offline model... 0%"
@@ -286,7 +315,7 @@ object CaptionController {
         dlg.show()
 
         dlExecutor.execute {
-            val tmpZip = File(activity.cacheDir, "vosk_${target.name.lowercase(Locale.US)}.zip")
+            val tmpZip = File(activity.cacheDir, "vosk_${modelLang.name.lowercase(Locale.US)}.zip")
             try {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 20000
@@ -337,12 +366,12 @@ object CaptionController {
                     }
                 }
                 tmpZip.delete()
-                val readyDir = findModelDir(activity, target)
+                val readyDir = findModelDir(activity, modelLang)
                 mainHandler.post {
                     try { dlg.dismiss() } catch (_: Throwable) { }
                     downloading.set(false)
                     if (readyDir != null) {
-                        startLiveAuto(activity, player, target, readyDir)
+                        startLiveAuto(activity, player, target, modelLang, readyDir)
                     } else {
                         PlaybackErrorUi.show(activity, "Model extract failed", "\u092E\u0949\u0921\u0932 \u0938\u0947\u091F\u0905\u092A \u092B\u0947\u0932 \u0939\u0941\u0906")
                     }
@@ -358,7 +387,13 @@ object CaptionController {
         }
     }
 
-    private fun startLiveAuto(activity: Activity, player: ExoPlayer, target: Mode, modelDir: File) {
+    private fun startLiveAuto(
+        activity: Activity,
+        player: ExoPlayer,
+        target: Mode,
+        modelLang: Mode,
+        modelDir: File
+    ) {
         try {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -368,39 +403,51 @@ object CaptionController {
 
         mode = target
         liveAutoActive = true
-        lastCueText = if (target == Mode.ENGLISH) "Listening..." else "\u0938\u0941\u0928 \u0930\u0939\u093E \u0939\u0948..."
+        lastCueText = if (target == Mode.HINDI) "\u0938\u0941\u0928 \u0930\u0939\u093E \u0939\u0948..." else "Listening..."
         renderCurrentText()
         showEnabledPill(activity, target, true)
 
         sttExecutor.execute {
             try {
-                if (loadedLang != target || voskModel == null) {
+                if (loadedModelLang != modelLang || voskModel == null) {
                     try { voskRecognizer?.close() } catch (_: Throwable) { }
                     voskRecognizer = null
                     try { voskModel?.close() } catch (_: Throwable) { }
                     voskModel = Model(modelDir.absolutePath)
-                    loadedLang = target
+                    loadedModelLang = modelLang
                 } else {
                     try { voskRecognizer?.close() } catch (_: Throwable) { }
                 }
                 voskRecognizer = Recognizer(voskModel, 16000.0f)
+                pendingChunks.set(0)
+
                 BoostAudioProcessor.pcmTap = { data, len, sampleRate, channels, encoding ->
-                    if (liveAutoActive) {
+                    if (liveAutoActive && Engine.isPlaying() && pendingChunks.get() < 10) {
                         val pcm16k = downsampleTo16kMonoPcm16(data, len, sampleRate, channels, encoding)
                         if (pcm16k.isNotEmpty()) {
+                            pendingChunks.incrementAndGet()
                             sttExecutor.execute {
-                                if (!liveAutoActive) return@execute
-                                val rec = voskRecognizer ?: return@execute
                                 try {
+                                    if (!liveAutoActive) return@execute
+                                    val rec = voskRecognizer ?: return@execute
                                     val isFinal = rec.acceptWaveForm(pcm16k, pcm16k.size)
                                     val json = if (isFinal) rec.result else rec.partialResult
                                     val key = if (isFinal) "text" else "partial"
-                                    val txt = JSONObject(json).optString(key, "").trim()
-                                    if (txt.isNotEmpty()) {
-                                        lastCueText = if (txt.length > 96) txt.takeLast(96) else txt
-                                        renderCurrentText()
+                                    val raw = JSONObject(json).optString(key, "").trim()
+                                    if (raw.isNotEmpty()) {
+                                        val clean = formatWordSafe(raw, 78)
+                                        val display = if (mode == Mode.HINGLISH) devaToHinglish(clean) else clean
+                                        if (display.isNotEmpty()) {
+                                            lastCueText = display
+                                            renderCurrentText()
+                                            mainHandler.removeCallbacks(idleClearRun)
+                                            mainHandler.postDelayed(idleClearRun, 4000L)
+                                        }
                                     }
-                                } catch (_: Throwable) { }
+                                } catch (_: Throwable) {
+                                } finally {
+                                    pendingChunks.decrementAndGet()
+                                }
                             }
                         }
                     }
@@ -413,6 +460,22 @@ object CaptionController {
                 }
             }
         }
+    }
+
+    private fun formatWordSafe(text: String, maxChars: Int): String {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return ""
+        val kept = ArrayList<String>()
+        var total = 0
+        for (i in words.lastIndex downTo 0) {
+            val w = words[i]
+            val addLen = if (kept.isEmpty()) w.length else w.length + 1
+            if (kept.isNotEmpty() && total + addLen > maxChars) break
+            kept.add(w)
+            total += addLen
+        }
+        kept.reverse()
+        return kept.joinToString(" ")
     }
 
     private fun downsampleTo16kMonoPcm16(
@@ -435,15 +498,23 @@ object CaptionController {
             val ob = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
             var i = 0
             while (i < outFrames) {
-                val srcFrame = (i * step).toInt().coerceIn(0, totalFrames - 1)
-                var sum = 0
-                var c = 0
-                val baseOff = srcFrame * ch * 2
-                while (c < ch) {
-                    sum += bb.getShort(baseOff + c * 2).toInt()
-                    c++
+                val fStart = (i * step).toInt().coerceIn(0, totalFrames - 1)
+                val fEnd = ((i + 1) * step).toInt().coerceIn(fStart + 1, totalFrames)
+                var sum = 0L
+                var count = 0
+                var f = fStart
+                while (f < fEnd) {
+                    val baseOff = f * ch * 2
+                    var c = 0
+                    while (c < ch) {
+                        sum += bb.getShort(baseOff + c * 2).toInt()
+                        count++
+                        c++
+                    }
+                    f++
                 }
-                ob.putShort((sum / ch).coerceIn(-32768, 32767).toShort())
+                val avg = if (count > 0) (sum / count).toInt().coerceIn(-32768, 32767) else 0
+                ob.putShort(avg.toShort())
                 i++
             }
             return out
@@ -455,20 +526,105 @@ object CaptionController {
             val ob = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
             var i = 0
             while (i < outFrames) {
-                val srcFrame = (i * step).toInt().coerceIn(0, totalFrames - 1)
-                var sum = 0f
-                var c = 0
-                val baseOff = srcFrame * ch * 4
-                while (c < ch) {
-                    sum += bb.getFloat(baseOff + c * 4)
-                    c++
+                val fStart = (i * step).toInt().coerceIn(0, totalFrames - 1)
+                val fEnd = ((i + 1) * step).toInt().coerceIn(fStart + 1, totalFrames)
+                var sum = 0.0
+                var count = 0
+                var f = fStart
+                while (f < fEnd) {
+                    val baseOff = f * ch * 4
+                    var c = 0
+                    while (c < ch) {
+                        sum += bb.getFloat(baseOff + c * 4).toDouble()
+                        count++
+                        c++
+                    }
+                    f++
                 }
-                val s = ((sum / ch) * 32767f).toInt().coerceIn(-32768, 32767)
-                ob.putShort(s.toShort())
+                val avg = if (count > 0) ((sum / count) * 32767.0).toInt().coerceIn(-32768, 32767) else 0
+                ob.putShort(avg.toShort())
                 i++
             }
             return out
         }
         return ByteArray(0)
+    }
+
+    private val devaVowels = mapOf(
+        '\u0905' to "a", '\u0906' to "aa", '\u0907' to "i", '\u0908' to "ee",
+        '\u0909' to "u", '\u090A' to "oo", '\u090B' to "ri", '\u090F' to "e",
+        '\u0910' to "ai", '\u0913' to "o", '\u0914' to "au", '\u090D' to "e", '\u0911' to "o"
+    )
+    private val devaMatras = mapOf(
+        '\u093E' to "a", '\u093F' to "i", '\u0940' to "ee", '\u0941' to "u",
+        '\u0942' to "oo", '\u0943' to "ri", '\u0947' to "e", '\u0948' to "ai",
+        '\u094B' to "o", '\u094C' to "au", '\u0945' to "e", '\u0949' to "o"
+    )
+    private val devaCons = mapOf(
+        '\u0915' to "k", '\u0916' to "kh", '\u0917' to "g", '\u0918' to "gh", '\u0919' to "ng",
+        '\u091A' to "ch", '\u091B' to "chh", '\u091C' to "j", '\u091D' to "jh", '\u091E' to "ny",
+        '\u091F' to "t", '\u0920' to "th", '\u0921' to "d", '\u0922' to "dh", '\u0923' to "n",
+        '\u0924' to "t", '\u0925' to "th", '\u0926' to "d", '\u0927' to "dh", '\u0928' to "n",
+        '\u092A' to "p", '\u092B' to "ph", '\u092C' to "b", '\u092D' to "bh", '\u092E' to "m",
+        '\u092F' to "y", '\u0930' to "r", '\u0932' to "l", '\u0933' to "l", '\u0935' to "v",
+        '\u0936' to "sh", '\u0937' to "sh", '\u0938' to "s", '\u0939' to "h",
+        '\u0958' to "q", '\u0959' to "kh", '\u095A' to "gh", '\u095B' to "z",
+        '\u095C' to "r", '\u095D' to "rh", '\u095E' to "f", '\u095F' to "y"
+    )
+    private val nuktaCons = mapOf(
+        '\u0915' to "q", '\u0916' to "kh", '\u0917' to "gh", '\u091C' to "z",
+        '\u0921' to "r", '\u0922' to "rh", '\u092B' to "f"
+    )
+    private val labialCons = setOf('\u092A', '\u092B', '\u092C', '\u092D', '\u092E')
+
+    private fun devaToHinglish(input: String): String {
+        val words = input.split(Regex("\\s+"))
+        val out = StringBuilder(input.length + 16)
+        for (wi in words.indices) {
+            if (wi > 0) out.append(' ')
+            val w = words[wi]
+            var i = 0
+            while (i < w.length) {
+                val ch = w[i]
+                val consBase = devaCons[ch]
+                if (consBase != null) {
+                    var base = consBase
+                    if (i + 1 < w.length && w[i + 1] == '\u093C') {
+                        base = nuktaCons[ch] ?: base
+                        i++
+                    }
+                    val next = if (i + 1 < w.length) w[i + 1] else '\u0000'
+                    val matra = devaMatras[next]
+                    when {
+                        next == '\u094D' -> {
+                            out.append(base)
+                            i++
+                        }
+                        matra != null -> {
+                            out.append(base).append(matra)
+                            i++
+                        }
+                        else -> {
+                            out.append(base)
+                            if (i < w.length - 1) out.append('a')
+                        }
+                    }
+                } else {
+                    val vowel = devaVowels[ch]
+                    when {
+                        vowel != null -> out.append(vowel)
+                        ch == '\u0902' || ch == '\u0901' -> {
+                            val next = if (i + 1 < w.length) w[i + 1] else '\u0000'
+                            out.append(if (next in labialCons) 'm' else 'n')
+                        }
+                        ch == '\u0903' -> out.append('h')
+                        ch == '\u0964' -> out.append('.')
+                        else -> out.append(ch)
+                    }
+                }
+                i++
+            }
+        }
+        return out.toString()
     }
 }

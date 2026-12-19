@@ -86,8 +86,9 @@ class MediaPlayer(val player: ExoPlayer) {
         val dur = getLength()
         val safeMs = if (dur > 1000L) ms.coerceIn(0L, dur - 500L) else ms.coerceAtLeast(0L)
         player.setSeekParameters(
-            androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
+            androidx.media3.exoplayer.SeekParameters.EXACT
         )
+        CaptionController.onSeek()
         player.seekTo(safeMs)
     }
 

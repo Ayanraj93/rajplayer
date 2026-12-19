@@ -279,7 +279,7 @@ object Engine {
             }
         })
         exo.setPlaybackParameters(PlaybackParameters(1f, 1f))
-        exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         exo.setVideoScalingMode(androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
         exo.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
@@ -431,7 +431,7 @@ object Engine {
                     val seekMode = when (attempt) {
                         0, 1, 3 -> androidx.media3.exoplayer.SeekParameters.NEXT_SYNC
                         2, 4 -> androidx.media3.exoplayer.SeekParameters.PREVIOUS_SYNC
-                        else -> androidx.media3.exoplayer.SeekParameters.DEFAULT
+                        else -> androidx.media3.exoplayer.SeekParameters.EXACT
                     }
                     try {
                         exo.stop()
@@ -560,7 +560,7 @@ object Engine {
             }
             val item = MediaItem.Builder().setUri(uri).setMediaId(uri.toString()).build()
             p.player.setMediaItem(item, resume.coerceAtLeast(0L))
-            p.player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+            p.player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
             p.player.setPlaybackParameters(PlaybackParameters(1f, 1f))
             requestFocus()
             p.player.prepare()
@@ -638,7 +638,7 @@ object Engine {
         try {
             val exo = mp?.player
             if (exo != null) {
-                exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT)
+                exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
                 exo.seekTo(safeMs)
                 exo.playWhenReady = true
             } else {
