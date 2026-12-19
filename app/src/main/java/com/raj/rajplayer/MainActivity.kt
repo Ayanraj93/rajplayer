@@ -1410,6 +1410,36 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun scrollListToCurrentMedia() {
+        val lv = curListView ?: return
+        val curUri = Engine.items.getOrNull(Engine.idx) ?: return
+        val listRef = shown
+        val idx = listRef.indexOfFirst { it.uri == curUri }
+        if (idx >= 0 && idx < lv.count) {
+            lv.post {
+                try {
+                    lv.smoothScrollToPositionFromTop(idx, (lv.height * 0.25f).toInt().coerceAtLeast(0), 220)
+                } catch (_: Throwable) {
+                    try { lv.setSelection(idx) } catch (_: Throwable) { }
+                }
+            }
+        }
+    }
+
+    private fun openLatestMedia() {
+        if (Engine.active && Engine.items.isNotEmpty()) {
+            openNowPlaying()
+            return
+        }
+        val lastStr = Prefs.lastPlayedUri(this)
+        if (lastStr.isNotEmpty()) {
+            val u = android.net.Uri.parse(lastStr)
+            openExternalMedia(u, null)
+        } else {
+            openNowPlaying()
+        }
+    }
+
     private fun openNowPlaying() {
         val inAudioMode = Prefs.audioModeSession(this) || AudioActivity.audioModeSession
         val openVideo = Engine.isVideo && !inAudioMode
@@ -2431,6 +2461,8 @@ class MainActivity : Activity() {
                     .show()
                 true
             }
+            brandRow.isClickable = true
+            brandRow.setOnClickListener { openLatestMedia() }
             head.addView(brandRow, LinearLayout.LayoutParams(0, WC, 1f))
             head.addView(searchLensIconView(if (searchOn) ac else ic, 22, 10, 8) {
                 searchOn = !searchOn
@@ -2643,6 +2675,7 @@ class MainActivity : Activity() {
         val ad = makeAdapter(items, tc, ac)
         curAdapter = ad
         lv.adapter = ad
+        if (Engine.active && q.isEmpty()) scrollListToCurrentMedia()
         if (q.isEmpty()) {
             val saved = tabScrollPos[tab]
             if (saved != null && saved.first < items.size) {

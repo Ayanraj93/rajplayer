@@ -2265,16 +2265,7 @@ open class PlayerActivity : Activity() {
             Prefs.setAudioModeSession(this, false)
             AudioActivity.audioModeSession = false
             CaptionController.resetToDefaultOff(Engine.mp?.player)
-            val mp = Engine.ensure(this)
-            try {
-                Engine.items = ArrayList(uris)
-                Engine.names = ArrayList(names)
-                Engine.isVideo = true
-                Engine.loadAt(this, idx)
-                mp.play()
-            } catch (_: Throwable) {
-                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
-            }
+            Engine.loadAt(this, idx)
             } catch (_: Throwable) {
                 try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
             }
@@ -2382,8 +2373,7 @@ open class PlayerActivity : Activity() {
             if (PlaybackService.instance == null) PlaybackService.start(this)
             else PlaybackService.instance?.refresh()
         }
-    }
-
+    
     override fun onDestroy() {
         if (!LaunchPassLock.isUnlocked(this)) { super.onDestroy(); return }
         stopTopIconGlow()

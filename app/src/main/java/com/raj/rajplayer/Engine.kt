@@ -635,7 +635,18 @@ object Engine {
         val safeMs = ms.coerceAtLeast(0L)
         lastSeekTargetMs = safeMs
         lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
-        mp?.setTime(safeMs)
+        try {
+            val exo = mp?.player
+            if (exo != null) {
+                exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT)
+                exo.seekTo(safeMs)
+                exo.playWhenReady = true
+            } else {
+                mp?.setTime(safeMs)
+            }
+        } catch (_: Throwable) {
+            mp?.setTime(safeMs)
+        }
         notifyChanged()
     }
     fun saveProgress() {
