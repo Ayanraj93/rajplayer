@@ -418,6 +418,259 @@ class MainActivity : Activity() {
         return b
     }
 
+    private fun globeIconView(
+        iconColor: Int,
+        iconDp: Int = 22,
+        padHDp: Int = 10,
+        padVDp: Int = 8,
+        onClick: () -> Unit
+    ): View {
+        val v = object : View(this) {
+            private val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                color = iconColor
+            }
+            private val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+                color = (iconColor and 0x00FFFFFF) or (0x14 shl 24)
+            }
+            private val ovalRect = android.graphics.RectF()
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = dp(iconDp) + paddingLeft + paddingRight
+                val h = dp(iconDp) + paddingTop + paddingBottom
+                setMeasuredDimension(
+                    View.resolveSize(w, widthMeasureSpec),
+                    View.resolveSize(h, heightMeasureSpec)
+                )
+            }
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val availW = (width - paddingLeft - paddingRight).toFloat()
+                val availH = (height - paddingTop - paddingBottom).toFloat()
+                val sz = minOf(availW, availH)
+                if (sz <= 2f) return
+                val cx = paddingLeft + availW * 0.5f
+                val cy = paddingTop + availH * 0.5f
+                val r = sz * 0.42f
+                val sw = (sz * 0.088f).coerceAtLeast(1.9f)
+
+                canvas.drawCircle(cx, cy, r, fillPaint)
+
+                strokePaint.strokeWidth = sw
+                canvas.drawCircle(cx, cy, r, strokePaint)
+
+                // Meridian oval & equator + latitude lines
+                strokePaint.strokeWidth = (sw * 0.85f).coerceAtLeast(1.6f)
+                ovalRect.set(cx - r * 0.48f, cy - r, cx + r * 0.48f, cy + r)
+                canvas.drawOval(ovalRect, strokePaint)
+                canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
+
+                val yOff = r * 0.50f
+                val halfChord = r * 0.866f
+                canvas.drawLine(cx - halfChord, cy - yOff, cx + halfChord, cy - yOff, strokePaint)
+                canvas.drawLine(cx - halfChord, cy + yOff, cx + halfChord, cy + yOff, strokePaint)
+            }
+        }
+        v.setPadding(dp(padHDp), dp(padVDp), dp(padHDp), dp(padVDp))
+        v.isClickable = true
+        v.isFocusable = true
+        v.setOnClickListener { onClick() }
+        return v
+    }
+
+    private fun folderIconView(
+        iconColor: Int,
+        iconDp: Int = 22,
+        padHDp: Int = 10,
+        padVDp: Int = 8,
+        onClick: () -> Unit
+    ): View {
+        val v = object : View(this) {
+            private val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                color = iconColor
+            }
+            private val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+                color = (iconColor and 0x00FFFFFF) or (0x16 shl 24)
+            }
+            private val flapPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                color = (iconColor and 0x00FFFFFF) or (0x5A shl 24)
+            }
+            private val folderPath = android.graphics.Path()
+            private var lastSz = -1f
+            private var lastOx = -1f
+            private var lastOy = -1f
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = dp(iconDp) + paddingLeft + paddingRight
+                val h = dp(iconDp) + paddingTop + paddingBottom
+                setMeasuredDimension(
+                    View.resolveSize(w, widthMeasureSpec),
+                    View.resolveSize(h, heightMeasureSpec)
+                )
+            }
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val availW = (width - paddingLeft - paddingRight).toFloat()
+                val availH = (height - paddingTop - paddingBottom).toFloat()
+                val sz = minOf(availW, availH)
+                if (sz <= 2f) return
+                val ox = paddingLeft + (availW - sz) * 0.5f
+                val oy = paddingTop + (availH - sz) * 0.5f
+
+                if (sz != lastSz || ox != lastOx || oy != lastOy) {
+                    lastSz = sz; lastOx = ox; lastOy = oy
+                    val pe = android.graphics.CornerPathEffect(sz * 0.085f)
+                    strokePaint.pathEffect = pe
+                    fillPaint.pathEffect = pe
+
+                    val x0 = ox + sz * 0.08f
+                    val x1 = ox + sz * 0.92f
+                    val yTop = oy + sz * 0.17f
+                    val xTab1 = ox + sz * 0.41f
+                    val xTab2 = ox + sz * 0.51f
+                    val yBodyTop = oy + sz * 0.29f
+                    val yBot = oy + sz * 0.84f
+
+                    folderPath.reset()
+                    folderPath.moveTo(x0, yTop)
+                    folderPath.lineTo(xTab1, yTop)
+                    folderPath.lineTo(xTab2, yBodyTop)
+                    folderPath.lineTo(x1, yBodyTop)
+                    folderPath.lineTo(x1, yBot)
+                    folderPath.lineTo(x0, yBot)
+                    folderPath.close()
+                }
+
+                val sw = (sz * 0.092f).coerceAtLeast(2.0f)
+                strokePaint.strokeWidth = sw
+                flapPaint.strokeWidth = (sw * 0.72f).coerceAtLeast(1.4f)
+
+                canvas.drawPath(folderPath, fillPaint)
+                canvas.drawPath(folderPath, strokePaint)
+                canvas.drawLine(ox + sz * 0.14f, oy + sz * 0.42f, ox + sz * 0.86f, oy + sz * 0.42f, flapPaint)
+            }
+        }
+        v.setPadding(dp(padHDp), dp(padVDp), dp(padHDp), dp(padVDp))
+        v.isClickable = true
+        v.isFocusable = true
+        v.setOnClickListener { onClick() }
+        return v
+    }
+
+    private fun gearIconView(
+        iconColor: Int,
+        iconDp: Int = 22,
+        padHDp: Int = 10,
+        padVDp: Int = 8
+    ): TextView {
+        val v = object : TextView(this) {
+            private val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            private val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+            }
+            private val hubPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+            }
+            private val gearPath = android.graphics.Path()
+            private var lastSz = -1f
+            private var lastCx = -1f
+            private var lastCy = -1f
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = dp(iconDp) + paddingLeft + paddingRight
+                val h = dp(iconDp) + paddingTop + paddingBottom
+                setMeasuredDimension(
+                    View.resolveSize(w, widthMeasureSpec),
+                    View.resolveSize(h, heightMeasureSpec)
+                )
+            }
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                val availW = (width - paddingLeft - paddingRight).toFloat()
+                val availH = (height - paddingTop - paddingBottom).toFloat()
+                val sz = minOf(availW, availH)
+                if (sz <= 2f) return
+                val cx = paddingLeft + availW * 0.5f
+                val cy = paddingTop + availH * 0.5f
+
+                if (sz != lastSz || cx != lastCx || cy != lastCy) {
+                    lastSz = sz; lastCx = cx; lastCy = cy
+                    val pe = android.graphics.CornerPathEffect(sz * 0.042f)
+                    strokePaint.pathEffect = pe
+                    fillPaint.pathEffect = pe
+
+                    gearPath.reset()
+                    val rOut = sz * 0.45f
+                    val rIn = sz * 0.325f
+                    for (i in 0 until 8) {
+                        val baseDeg = i * 45.0
+                        val pts = doubleArrayOf(
+                            baseDeg - 16.5, rIn.toDouble(),
+                            baseDeg - 8.8, rOut.toDouble(),
+                            baseDeg + 8.8, rOut.toDouble(),
+                            baseDeg + 16.5, rIn.toDouble()
+                        )
+                        var k = 0
+                        while (k < pts.size) {
+                            val rad = Math.toRadians(pts[k])
+                            val rLen = pts[k + 1]
+                            val px = cx + (Math.cos(rad) * rLen).toFloat()
+                            val py = cy + (Math.sin(rad) * rLen).toFloat()
+                            if (i == 0 && k == 0) gearPath.moveTo(px, py) else gearPath.lineTo(px, py)
+                            k += 2
+                        }
+                    }
+                    gearPath.close()
+                }
+
+                val c = currentTextColor
+                val sw = (sz * 0.088f).coerceAtLeast(1.9f)
+                strokePaint.color = c
+                strokePaint.strokeWidth = sw
+                fillPaint.color = (c and 0x00FFFFFF) or (0x18 shl 24)
+                hubPaint.color = c
+                hubPaint.strokeWidth = sw
+
+                canvas.drawPath(gearPath, fillPaint)
+                canvas.drawPath(gearPath, strokePaint)
+                canvas.drawCircle(cx, cy, sz * 0.155f, hubPaint)
+            }
+        }
+        v.text = ""
+        v.setTextColor(iconColor)
+        v.setPadding(dp(padHDp), dp(padVDp), dp(padHDp), dp(padVDp))
+        settingsGearIcon = v
+        v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                if (!inSettings && !selectMode) startSettingsGearAnimation()
+            }
+            override fun onViewDetachedFromWindow(view: View) {
+                stopSettingsGearAnimation()
+            }
+        })
+        v.setOnClickListener {
+            if (homeGearMotion == null) startSettingsGearAnimation()
+            homeGearMotion?.tap()
+            openSettingsLauncherDialog()
+        }
+        return v
+    }
+
     private fun sym(t: String, color: Int, f: () -> Unit): TextView {
         val v = TextView(this)
         v.text = t
@@ -2029,12 +2282,9 @@ class MainActivity : Activity() {
                 if (!searchOn) query = ""
                 showHome()
             })
-            head.addView(sym("\uD83C\uDF10", ic) { streamDialog() })
-            head.addView(sym("\uD83D\uDCC2", ic) { openFile() })
-            head.addView(sym("\u2699", ic) {
-                settingsY = 0
-                showSettings()
-            })
+            head.addView(globeIconView(ic, 22, 10, 8) { streamDialog() })
+            head.addView(folderIconView(ic, 22, 10, 8) { openFile() })
+            head.addView(gearIconView(ic, 22, 10, 8))
         }
         root.addView(head)
 
