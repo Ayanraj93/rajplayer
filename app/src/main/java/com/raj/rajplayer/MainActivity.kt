@@ -3034,7 +3034,7 @@ class MainActivity : Activity() {
                 }
                 .show()
         })
-        root.addView(button("Background Activity (Battery): " + (if (Power.isIgnoring(this)) "ALLOWED \u2705" else "Tap to allow"), ac) {
+        root.addView(button("Battery usage (Allow background activity): " + (if (Power.isIgnoring(this)) "Check Smart mode" else "Tap to enable"), ac) {
             Power.request(this)
         })
         val seekSecs = intArrayOf(10, 20, 30, 40, 60)

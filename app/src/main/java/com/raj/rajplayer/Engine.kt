@@ -73,6 +73,10 @@ object Engine {
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
     private val sleepRun = Runnable { pause(); notifyChanged() }
+    private val releaseLockRun = Runnable {
+        val st = try { mp?.player?.playbackState } catch (_: Throwable) { null }
+        if (!isPlaying() && st != Player.STATE_BUFFERING) releaseLocks()
+    }
     private var playbackThread: android.os.HandlerThread? = null
 
     private fun holdLocks() {
@@ -246,7 +250,7 @@ object Engine {
             .setPlaybackLooper(pbThread.looper)
             .setLoadControl(loadControl)
             .setAudioAttributes(mediaAudioAttrs, false)
-            .setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL)
+            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(false)
             .setDetachSurfaceTimeoutMs(300L)
             .build()
@@ -278,17 +282,47 @@ object Engine {
         exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         exo.setVideoScalingMode(androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
         exo.setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+            .build()
+        PlaybackErrorUi.attach(app)
         exo.addListener(object : Player.Listener {
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                CaptionController.onCues(cueGroup)
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
-                    Player.STATE_READY -> { active = true; surfaceRecoveryCount = 0; consecutiveSkipErrors = 0; if (exo.isPlaying) holdLocks(); notifyChanged() }
+                    Player.STATE_READY -> {
+                        active = true
+                        surfaceRecoveryCount = 0
+                        consecutiveSkipErrors = 0
+                        if (exo.isPlaying) {
+                            main.removeCallbacks(releaseLockRun)
+                            holdLocks()
+                            ensureBgServiceAlive()
+                        }
+                        notifyChanged()
+                    }
                     Player.STATE_ENDED -> onEnded()
-                    Player.STATE_BUFFERING -> notifyChanged()
+                    Player.STATE_BUFFERING -> {
+                        if (active) {
+                            main.removeCallbacks(releaseLockRun)
+                            holdLocks()
+                        }
+                        notifyChanged()
+                    }
                     Player.STATE_IDLE -> notifyChanged()
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) holdLocks() else releaseLocks()
+                if (isPlaying) {
+                    main.removeCallbacks(releaseLockRun)
+                    holdLocks()
+                    ensureBgServiceAlive()
+                } else {
+                    main.removeCallbacks(releaseLockRun)
+                    main.postDelayed(releaseLockRun, 15_000L)
+                }
                 notifyChanged()
             }
             override fun onRenderedFirstFrame() {
@@ -611,8 +645,18 @@ object Engine {
         if (!isVideo && !Prefs.audioResume(app)) Prefs.setPos(app, key, 0L) else if (len > 0 && t > 5000 && t < len - 5000) Prefs.setPos(app, key, t) else Prefs.setPos(app, key, 0L)
     }
     fun sleep(minutes: Int) { main.removeCallbacks(sleepRun); if (minutes > 0) main.postDelayed(sleepRun, minutes * 60000L) }
+    private fun ensureBgServiceAlive() {
+        try {
+            if (!active) return
+            val keepBg = !isVideo || bgAudio || Prefs.audioModeSession(app) || Prefs.videoBgPlay(app)
+            if (keepBg && PlaybackService.instance == null) {
+                PlaybackService.start(app)
+            }
+        } catch (_: Throwable) { }
+    }
+
     fun stopAll(ctx: Context) {
-        saveProgress(); main.removeCallbacks(sleepRun); resumeOnFocus = false; resumeAfterBluetooth = false
+        saveProgress(); main.removeCallbacks(sleepRun); main.removeCallbacks(releaseLockRun); resumeOnFocus = false; resumeAfterBluetooth = false
         AudioFxManager.release()
         try { mp?.player?.stop(); mp?.player?.release() } catch (_: Exception) { }
         PerfBoost.resetProfile()

@@ -812,9 +812,13 @@ class AudioActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        if (!isFinishing && Engine.active && Engine.isPlaying()) {
+            Engine.saveProgress()
+            if (PlaybackService.instance == null) PlaybackService.start(this)
+            else PlaybackService.instance?.refresh()
+        }
         if (!switchingToVideo && !isFinishing && !Engine.playerForeground && !Engine.modeSwitching &&
             Prefs.audioModeSession(this) && Engine.active && Engine.isPlaying() && Engine.isVideo) {
-            Engine.saveProgress()
             Bg.toAudioOnly()
         }
     }

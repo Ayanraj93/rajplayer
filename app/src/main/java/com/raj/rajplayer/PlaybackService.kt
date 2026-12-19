@@ -44,6 +44,7 @@ class PlaybackService : Service() {
     }
 
     private var session: MediaSession? = null
+    private var inForeground = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -90,7 +91,16 @@ class PlaybackService : Service() {
             return START_NOT_STICKY
         }
         refresh()
-        return START_NOT_STICKY
+        return if (Engine.active) START_STICKY else START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (Engine.active && Engine.isPlaying()) {
+            refresh()
+        } else {
+            closeAll()
+        }
     }
 
     private fun closeAll() {
@@ -104,22 +114,43 @@ class PlaybackService : Service() {
 
     fun refresh() {
         updateSession()
-        Power.wake(this, Engine.active && Engine.isPlaying())
-        Bg.wake(this, Engine.active && Engine.isPlaying())
-        try {
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NID, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(NID, build())
-            }
-        } catch (e: Exception) {
-        }
+        val buffering = try {
+            Engine.mp?.player?.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+        } catch (_: Throwable) { false }
+        val keepWake = Engine.active && (Engine.isPlaying() || buffering)
+        Power.wake(this, keepWake)
+        Bg.wake(this, keepWake)
         if (!Engine.active) {
+            inForeground = false
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
-            } catch (e: Exception) {
-            }
+            } catch (_: Exception) { }
             stopSelf()
+            return
+        }
+        try {
+            val notif = build()
+            if (!inForeground) {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(NID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                } else {
+                    startForeground(NID, notif)
+                }
+                inForeground = true
+            } else {
+                val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NID, notif)
+            }
+        } catch (_: Exception) {
+            try {
+                val notif = build()
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(NID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                } else {
+                    startForeground(NID, notif)
+                }
+                inForeground = true
+            } catch (_: Exception) { }
         }
     }
 
@@ -189,6 +220,8 @@ class PlaybackService : Service() {
         // Keep the playback notification persistent while a media session is active,
         // including when playback is paused or temporarily interrupted.
         b.setOngoing(Engine.active)
+        b.setOnlyAlertOnce(true)
+        b.setCategory(Notification.CATEGORY_TRANSPORT)
         b.setVisibility(Notification.VISIBILITY_PUBLIC)
         b.addAction(act(android.R.drawable.ic_media_previous, "Prev", A_PREV))
         b.addAction(

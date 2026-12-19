@@ -62,16 +62,6 @@ object Bg {
 
     // Battery settings kholo
     fun battery(a: Activity) {
-        try {
-            a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            Toast.makeText(a, "All apps me RajPlayer chuno -> Don't optimize / Unrestricted", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            try {
-                val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                i.data = Uri.fromParts("package", a.packageName, null)
-                a.startActivity(i)
-            } catch (e2: Exception) {
-            }
-        }
+        Power.request(a)
     }
 }

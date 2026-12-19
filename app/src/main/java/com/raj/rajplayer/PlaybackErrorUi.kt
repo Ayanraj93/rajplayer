@@ -3,7 +3,6 @@ package com.raj.rajplayer
 import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -79,7 +78,6 @@ object PlaybackErrorUi {
         val combined = "$mediaUri $mediaTitle $displayName $errText".lowercase(Locale.US)
         val code = error.errorCode
 
-        // 1. Incomplete / pending download
         if (combined.contains(".pending-") ||
             combined.contains(".part") ||
             combined.contains(".crdownload") ||
@@ -90,7 +88,6 @@ object PlaybackErrorUi {
             return "Incomplete download" to "वीडियो अधूरा है"
         }
 
-        // 2. File deleted / renamed / moved / permission
         if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
             code == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ||
             combined.contains("filenotfound") ||
@@ -102,7 +99,6 @@ object PlaybackErrorUi {
             return "File not found" to "फ़ाइल नहीं मिली"
         }
 
-        // 3. Network / online stream link error
         val isRemoteUri = mediaUri.startsWith("http://", true) ||
             mediaUri.startsWith("https://", true) ||
             mediaUri.startsWith("rtsp://", true) ||
@@ -122,7 +118,6 @@ object PlaybackErrorUi {
             return "Network or link error" to "नेटवर्क या लिंक एरर"
         }
 
-        // 4. Unsupported format / codec
         if (code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
             code == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
             code == PlaybackException.ERROR_CODE_DECODING_FAILED ||
@@ -138,7 +133,6 @@ object PlaybackErrorUi {
             return "Format not supported" to "फ़ॉर्मेट सपोर्ट नहीं है"
         }
 
-        // 5. Corrupt / broken file
         if (code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
             code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
             code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
@@ -152,11 +146,10 @@ object PlaybackErrorUi {
             return "Corrupt video file" to "वीडियो फ़ाइल खराब है"
         }
 
-        // 6. General fallback
         return "Cannot play video" to "वीडियो प्ले नहीं हुआ"
     }
 
-    fun show(context: Context, english: String, hindi: String) {
+    fun show(context: Context, english: String, hindi: String, enColor: Int = EN_COLOR, hiColor: Int = HI_COLOR) {
         mainHandler.post {
             val act = topActivityRef?.get()
             val decor = if (act != null && !act.isFinishing && !act.isDestroyed) {
@@ -193,14 +186,14 @@ object PlaybackErrorUi {
                         text = english
                         textSize = 14f
                         setTypeface(null, Typeface.BOLD)
-                        setTextColor(EN_COLOR)
+                        setTextColor(enColor)
                         gravity = Gravity.CENTER
                     }
                     val hiTv = TextView(act).apply {
                         text = hindi
                         textSize = 13.5f
                         setTypeface(null, Typeface.BOLD)
-                        setTextColor(HI_COLOR)
+                        setTextColor(hiColor)
                         gravity = Gravity.CENTER
                         setPadding(0, dp(2), 0, 0)
                     }
@@ -233,14 +226,13 @@ object PlaybackErrorUi {
                 } catch (_: Throwable) { }
             }
 
-            // Background fallback Toast
             val sb = SpannableStringBuilder()
             sb.append(english)
-            sb.setSpan(ForegroundColorSpan(EN_COLOR), 0, english.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(enColor), 0, english.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.append("\n")
             val hiStart = sb.length
             sb.append(hindi)
-            sb.setSpan(ForegroundColorSpan(HI_COLOR), hiStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(hiColor), hiStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             Toast.makeText(context.applicationContext, sb, Toast.LENGTH_LONG).show()
         }
     }

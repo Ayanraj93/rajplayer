@@ -54,22 +54,58 @@ object Power {
         }
     }
 
-    fun request(a: Activity) {
-        if (isIgnoring(a)) {
-            Toast.makeText(a, "Background activity already allowed", Toast.LENGTH_SHORT).show()
-            return
-        }
+    fun openBatteryUsage(a: Activity) {
         try {
-            val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            i.data = Uri.parse("package:" + a.packageName)
+            val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", a.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             a.startActivity(i)
-        } catch (e: Exception) {
+            Toast.makeText(
+                a,
+                "Tap Battery usage \u2192 Allow background activity",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: Exception) {
             try {
                 a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (e2: Exception) {
-                Toast.makeText(a, "Settings > Apps > RajPlayer > Battery > Unrestricted", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                Toast.makeText(a, "App Info \u2192 Battery usage \u2192 Allow background activity", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    fun request(a: Activity) {
+        if (a.isFinishing || a.isDestroyed) return
+        val msg = "To prevent background audio from stopping automatically (Smart mode kills apps in background):\n\n" +
+            "1. Tap 'Open Battery usage' below\n" +
+            "2. Tap 'Battery usage'\n" +
+            "3. Select 'Allow background activity'\n\n" +
+            "\u092C\u0948\u0915\u0917\u094D\u0930\u093E\u0909\u0902\u0921 \u0911\u0921\u093F\u092F\u094B \u092C\u0902\u0926 \u0928 \u0939\u094B, \u0907\u0938\u0915\u0947 \u0932\u093F\u090F:\n" +
+            "1. \u0928\u0940\u091A\u0947 'Open Battery usage' \u0926\u092C\u093E\u090F\u0901\n" +
+            "2. 'Battery usage' \u0916\u094B\u0932\u0947\u0902\n" +
+            "3. Smart mode \u0939\u091F\u093E\u0915\u0930 'Allow background activity' \u091A\u093E\u0932\u0942 \u0915\u0930\u0947\u0902"
+
+        val b = AlertDialog.Builder(a)
+            .setTitle("Allow Background Activity")
+            .setMessage(msg)
+            .setPositiveButton("Open Battery usage") { _, _ ->
+                openBatteryUsage(a)
+            }
+            .setNegativeButton("Later", null)
+
+        if (!isIgnoring(a)) {
+            b.setNeutralButton("Quick Allow") { _, _ ->
+                try {
+                    val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    i.data = Uri.parse("package:" + a.packageName)
+                    a.startActivity(i)
+                } catch (_: Exception) {
+                    openBatteryUsage(a)
+                }
+            }
+        }
+        b.show()
     }
 
     fun askOnce(a: Activity) {
@@ -79,12 +115,7 @@ object Power {
             if (a.isFinishing) return
             sp.edit().putBoolean("bg_asked", true).apply()
             if (isIgnoring(a)) return
-            AlertDialog.Builder(a)
-                .setTitle("Allow background activity")
-                .setMessage("To keep music and videos playing with the screen off, allow RajPlayer to run in the background (Battery: Unrestricted).")
-                .setPositiveButton("Allow") { _, _ -> request(a) }
-                .setNegativeButton("Later", null)
-                .show()
+            request(a)
         } catch (e: Exception) {
         }
     }

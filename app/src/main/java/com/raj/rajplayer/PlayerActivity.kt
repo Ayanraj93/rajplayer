@@ -124,6 +124,8 @@ open class PlayerActivity : Activity() {
     private var lockBlinkAnimator: ValueAnimator? = null
     private var infoButtonView: TextView? = null
     private var rotateButtonView: ImageView? = null
+    private var captionButtonView: ImageView? = null
+    private var captionOverlayTv: TextView? = null
     private val controlRgbTargets = ArrayList<(Int) -> Unit>()
     private val controlRgbTick = object : Runnable {
         override fun run() {
@@ -134,6 +136,7 @@ open class PlayerActivity : Activity() {
                     controlRgbTargets.forEach { it(c) }
                     infoButtonView?.let { if (it.visibility == View.VISIBLE) it.setTextColor(c) }
                     rotateButtonView?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
+                    captionButtonView?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
                     headphoneButton?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
                 }
                 if (::lockBtn.isInitialized && lockBtn.visibility == View.VISIBLE) {
@@ -1668,6 +1671,21 @@ open class PlayerActivity : Activity() {
         infoButtonView = infoButton
         topBar.addView(infoButton)
 
+        val captionButton = ImageView(this).apply {
+            setImageResource(R.drawable.ic_caption_cc_vector)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            minimumWidth = dp(46)
+            minimumHeight = dp(46)
+            contentDescription = "Captions"
+            setOnClickListener {
+                CaptionController.openDialog(this@PlayerActivity, Engine.mp?.player)
+                showControls()
+            }
+        }
+        captionButtonView = captionButton
+        topBar.addView(captionButton)
+
         val rotateButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_rotate_screen_vector)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1708,6 +1726,29 @@ open class PlayerActivity : Activity() {
         headphoneButton = headphone
         topBar.addView(headphone)
         syncHeadphoneVisibility()
+        val capTv = TextView(this).apply {
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            isClickable = false
+            isFocusable = false
+            visibility = View.GONE
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xB8000000.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        val capLp = FrameLayout.LayoutParams(WC, WC, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(78)
+            leftMargin = dp(24)
+            rightMargin = dp(24)
+        }
+        root.addView(capTv, capLp)
+        captionOverlayTv = capTv
+        CaptionController.resetToDefaultOff(Engine.mp?.player)
+        CaptionController.bindView(capTv)
         root.addView(topBar, FrameLayout.LayoutParams(MP, WC, Gravity.TOP))
 
         // ---- bottom controls ----
@@ -2294,7 +2335,8 @@ open class PlayerActivity : Activity() {
             if (Engine.isPlaying()) Engine.pause()
             PlaybackService.stop(this)
         } else if (Engine.active && Engine.isPlaying()) {
-            PlaybackService.instance?.refresh()
+            if (PlaybackService.instance == null) PlaybackService.start(this)
+            else PlaybackService.instance?.refresh()
         }
     }
 
@@ -2312,6 +2354,8 @@ open class PlayerActivity : Activity() {
         super.onDestroy()
         AdManager.markVideoExited()
         ui.removeCallbacksAndMessages(null)
+        CaptionController.unbindView(captionOverlayTv)
+        captionOverlayTv = null
         if (Engine.listener === lis) Engine.listener = null
         if (::layout.isInitialized && current === layout) {
             try {
