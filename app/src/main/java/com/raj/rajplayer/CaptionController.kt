@@ -26,8 +26,8 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 
@@ -45,7 +45,7 @@ object CaptionController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sttExecutor = Executors.newSingleThreadExecutor()
-    private val dlExecutor = Executors.newSingleThreadExecutor()
+    private val dlExecutor = Executors.newFixedThreadPool(2)
     private val pendingChunks = AtomicInteger(0)
 
     @Volatile
@@ -58,7 +58,19 @@ object CaptionController {
     private var voskModel: Model? = null
     private var voskRecognizer: Recognizer? = null
     private var loadedModelLang: Mode = Mode.NONE
-    private val downloading = AtomicBoolean(false)
+
+    // Parallel download state: key = Mode.ENGLISH or Mode.HINDI, value = 0..100 (downloading), 101 (extracting)
+    private val downloadProgress = ConcurrentHashMap<Mode, Int>()
+
+    @Volatile
+    private var pendingAutoStartMode: Mode? = null
+    @Volatile
+    private var lastActivityRef: WeakReference<Activity>? = null
+
+    // UI-thread only progress dialog references
+    private var activeDlDialog: AlertDialog? = null
+    private val dlStatusViews = HashMap<Mode, TextView>()
+    private val dlProgressBars = HashMap<Mode, ProgressBar>()
 
     private val idleClearRun = Runnable {
         if (liveAutoActive) {
@@ -90,6 +102,7 @@ object CaptionController {
 
     fun resetToDefaultOff(player: ExoPlayer?) {
         mode = Mode.NONE
+        pendingAutoStartMode = null
         stopLiveAuto()
         lastCueText = ""
         mainHandler.removeCallbacks(idleClearRun)
@@ -140,18 +153,40 @@ object CaptionController {
         }
     }
 
+    private fun packStatusLabel(ctx: Context, modelLang: Mode, readyLabel: String, missingLabel: String): String {
+        val pct = downloadProgress[modelLang]
+        return when {
+            pct != null && pct >= 101 -> "Extracting..."
+            pct != null -> "Downloading $pct%..."
+            findModelDir(ctx, modelLang) != null -> readyLabel
+            else -> missingLabel
+        }
+    }
+
     fun openDialog(activity: Activity, player: ExoPlayer?) {
+        lastActivityRef = WeakReference(activity)
         val enReady = findModelDir(activity, Mode.ENGLISH) != null
         val hiReady = findModelDir(activity, Mode.HINDI) != null
-        val items = arrayOf(
-            if (mode == Mode.NONE) "None (Off)  \u2713" else "None (Off)",
-            (if (enReady) "English (Offline Ready)" else "English (Auto Caption)") + (if (mode == Mode.ENGLISH) "  \u2713" else ""),
-            (if (hiReady) "\u0939\u093F\u0902\u0926\u0940 / Hindi (Offline Ready)" else "\u0939\u093F\u0902\u0926\u0940 / Hindi (Auto Caption)") + (if (mode == Mode.HINDI) "  \u2713" else ""),
-            (if (hiReady) "Hinglish (Hindi \u2192 English letters)" else "Hinglish (Auto Caption)") + (if (mode == Mode.HINGLISH) "  \u2713" else "")
-        )
+        val anyMissing = !enReady || !hiReady
+        val anyDownloading = downloadProgress.isNotEmpty()
+
+        val enStatus = packStatusLabel(activity, Mode.ENGLISH, "Offline Ready", "Auto Caption")
+        val hiStatus = packStatusLabel(activity, Mode.HINDI, "Offline Ready", "Auto Caption")
+
+        val options = ArrayList<String>()
+        options.add(if (mode == Mode.NONE) "None (Off)  \u2713" else "None (Off)")
+        options.add("English ($enStatus)" + (if (mode == Mode.ENGLISH) "  \u2713" else ""))
+        options.add("\u0939\u093F\u0902\u0926\u0940 / Hindi ($hiStatus)" + (if (mode == Mode.HINDI) "  \u2713" else ""))
+        options.add("Hinglish ($hiStatus)" + (if (mode == Mode.HINGLISH) "  \u2713" else ""))
+        if (anyMissing) {
+            options.add("Download All Packs (English + Hindi + Hinglish)")
+        } else if (anyDownloading) {
+            options.add("View Active Downloads")
+        }
+
         AlertDialog.Builder(activity)
             .setTitle("Auto Captions / \u0915\u0948\u092A\u094D\u0936\u0928")
-            .setItems(items) { _, which ->
+            .setItems(options.toTypedArray()) { _, which ->
                 when (which) {
                     0 -> {
                         resetToDefaultOff(player)
@@ -166,17 +201,26 @@ object CaptionController {
                     1 -> selectLanguage(activity, player, Mode.ENGLISH)
                     2 -> selectLanguage(activity, player, Mode.HINDI)
                     3 -> selectLanguage(activity, player, Mode.HINGLISH)
+                    4 -> {
+                        if (anyMissing) {
+                            startDownloadAll(activity)
+                        } else {
+                            showDownloadProgressDialog(activity)
+                        }
+                    }
                 }
             }
             .show()
     }
 
     private fun selectLanguage(activity: Activity, player: ExoPlayer?, target: Mode) {
+        lastActivityRef = WeakReference(activity)
         if (player == null) {
             PlaybackErrorUi.show(activity, "No active video", "\u0915\u094B\u0908 \u0935\u0940\u0921\u093F\u092F\u094B \u092A\u094D\u0932\u0947 \u0928\u0939\u0940\u0902 \u0939\u0948")
             return
         }
 
+        // 1. Prefer embedded subtitle track if present
         if (target == Mode.ENGLISH || target == Mode.HINDI) {
             val groups = player.currentTracks.groups
             var matchedGroupIdx = -1
@@ -206,6 +250,7 @@ object CaptionController {
             }
 
             if (matchedGroupIdx >= 0) {
+                pendingAutoStartMode = null
                 stopLiveAuto()
                 val group = groups[matchedGroupIdx]
                 val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(matchedTrackIdx))
@@ -221,33 +266,38 @@ object CaptionController {
             }
         }
 
+        // 2. Live Offline Auto Caption (Android 9-16)
         val modelLang = if (target == Mode.HINGLISH) Mode.HINDI else target
         val modelDir = findModelDir(activity, modelLang)
         if (modelDir != null) {
+            pendingAutoStartMode = null
             startLiveAuto(activity, player, target, modelLang, modelDir)
+        } else if (downloadProgress.containsKey(modelLang)) {
+            pendingAutoStartMode = target
+            showDownloadProgressDialog(activity)
         } else {
-            promptDownloadModel(activity, player, target, modelLang)
+            promptDownloadModel(activity, target, modelLang)
         }
     }
 
-    private fun showEnabledPill(activity: Activity, target: Mode, isAuto: Boolean) {
+    private fun showEnabledPill(ctx: Context, target: Mode, isAuto: Boolean) {
         when (target) {
             Mode.ENGLISH -> PlaybackErrorUi.show(
-                activity,
+                ctx,
                 if (isAuto) "Live Auto Caption: English" else "Captions: English",
                 if (isAuto) "\u0932\u093E\u0907\u0935 \u0907\u0902\u0917\u094D\u0932\u093F\u0936 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942" else "\u0907\u0902\u0917\u094D\u0932\u093F\u0936 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942",
                 0xFF22C55E.toInt(),
                 0xFFFACC15.toInt()
             )
             Mode.HINGLISH -> PlaybackErrorUi.show(
-                activity,
+                ctx,
                 "Live Auto Caption: Hinglish",
                 "\u0939\u093F\u0902\u0926\u0940 \u0906\u0935\u093E\u091C\u093C \u2192 English \u0932\u0947\u091F\u0930\u094D\u0938 \u091A\u093E\u0932\u0942",
                 0xFF22C55E.toInt(),
                 0xFFFACC15.toInt()
             )
             else -> PlaybackErrorUi.show(
-                activity,
+                ctx,
                 if (isAuto) "Live Auto Caption: Hindi" else "Captions: Hindi",
                 if (isAuto) "\u0932\u093E\u0907\u0935 \u0939\u093F\u0902\u0926\u0940 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942" else "\u0939\u093F\u0902\u0926\u0940 \u0915\u0948\u092A\u094D\u0936\u0928 \u091A\u093E\u0932\u0942",
                 0xFF22C55E.toInt(),
@@ -268,54 +318,142 @@ object CaptionController {
         return root.listFiles()?.firstOrNull { it.isDirectory && File(it, "am").exists() }
     }
 
-    private fun promptDownloadModel(activity: Activity, player: ExoPlayer, target: Mode, modelLang: Mode) {
-        if (downloading.get()) {
-            PlaybackErrorUi.show(activity, "Download in progress...", "\u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u091A\u0932 \u0930\u0939\u093E \u0939\u0948...")
-            return
-        }
-        val langName = if (modelLang == Mode.ENGLISH) "English (~36 MB)" else "\u0939\u093F\u0902\u0926\u0940 / Hindi (~42 MB)"
+    private fun promptDownloadModel(activity: Activity, target: Mode, modelLang: Mode) {
+        val langName = if (modelLang == Mode.ENGLISH) "English (~36 MB)" else "Hindi + Hinglish (~42 MB)"
         AlertDialog.Builder(activity)
             .setTitle("Download Offline Caption Pack")
             .setMessage(
                 "One-time download for $langName.\n" +
-                "After download, Live Auto Captions work 100% offline on Android 9\u201316 without mic.\n\n" +
-                "\u090F\u0915 \u092C\u093E\u0930 \u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u0915\u0947 \u092C\u093E\u0926 \u0932\u093E\u0907\u0935 \u0915\u0948\u092A\u094D\u0936\u0928 100% \u0911\u092B\u093C\u0932\u093E\u0907\u0928 \u091A\u0932\u0947\u0917\u093E\u0964"
+                "You can tap 'Hide' to keep watching while it downloads in the background, or tap 'Download All' to download English, Hindi & Hinglish together."
             )
             .setPositiveButton("Download") { _, _ ->
-                downloadAndStart(activity, player, target, modelLang)
+                pendingAutoStartMode = target
+                enqueueDownload(activity.applicationContext, modelLang)
+                showDownloadProgressDialog(activity)
+            }
+            .setNeutralButton("Download All") { _, _ ->
+                pendingAutoStartMode = target
+                startDownloadAll(activity)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun downloadAndStart(activity: Activity, player: ExoPlayer, target: Mode, modelLang: Mode) {
-        if (!downloading.compareAndSet(false, true)) return
-        val urlStr = if (modelLang == Mode.ENGLISH) MODEL_URL_EN else MODEL_URL_HI
-        val destDir = modelRoot(activity, modelLang)
+    private fun startDownloadAll(activity: Activity) {
+        val appCtx = activity.applicationContext
+        var startedAny = false
+        if (findModelDir(appCtx, Mode.ENGLISH) == null) {
+            enqueueDownload(appCtx, Mode.ENGLISH)
+            startedAny = true
+        }
+        if (findModelDir(appCtx, Mode.HINDI) == null) {
+            enqueueDownload(appCtx, Mode.HINDI)
+            startedAny = true
+        }
+        if (startedAny || downloadProgress.isNotEmpty()) {
+            showDownloadProgressDialog(activity)
+        } else {
+            PlaybackErrorUi.show(
+                activity,
+                "All caption packs already ready",
+                "\u0938\u092D\u0940 \u0915\u0948\u092A\u094D\u0936\u0928 \u092A\u0948\u0915 \u092A\u0939\u0932\u0947 \u0938\u0947 \u0924\u0948\u092F\u093E\u0930 \u0939\u0948\u0902",
+                0xFF22C55E.toInt(),
+                0xFFFACC15.toInt()
+            )
+        }
+    }
 
-        val statusTv = TextView(activity).apply {
-            text = "Downloading offline model... 0%"
-            setPadding(48, 28, 48, 12)
+    private fun labelForModel(modelLang: Mode): String =
+        if (modelLang == Mode.ENGLISH) "English" else "Hindi & Hinglish"
+
+    private fun showDownloadProgressDialog(activity: Activity) {
+        mainHandler.post {
+            if (activity.isFinishing || activity.isDestroyed) return@post
+            try { activeDlDialog?.dismiss() } catch (_: Throwable) { }
+            dlStatusViews.clear()
+            dlProgressBars.clear()
+
+            val activeKeys = listOf(Mode.ENGLISH, Mode.HINDI).filter { downloadProgress.containsKey(it) }
+            if (activeKeys.isEmpty()) return@post
+
+            val box = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(48, 24, 48, 12)
+            }
+
+            for (lang in activeKeys) {
+                val pct = downloadProgress[lang] ?: 0
+                val tv = TextView(activity).apply {
+                    text = formatProgressLine(lang, pct)
+                    setPadding(0, 12, 0, 6)
+                }
+                val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    isIndeterminate = pct >= 101
+                    if (pct < 101) progress = pct
+                }
+                box.addView(tv)
+                box.addView(bar)
+                dlStatusViews[lang] = tv
+                dlProgressBars[lang] = bar
+            }
+
+            val dlg = AlertDialog.Builder(activity)
+                .setTitle("Auto Caption Downloads")
+                .setView(box)
+                .setCancelable(true)
+                .setPositiveButton("Hide (Background)") { d, _ ->
+                    d.dismiss()
+                    PlaybackErrorUi.show(
+                        activity,
+                        "Downloading in background",
+                        "\u092C\u0948\u0915\u0917\u094D\u0930\u093E\u0909\u0902\u0921 \u092E\u0947\u0902 \u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u091A\u0932 \u0930\u0939\u093E \u0939\u0948",
+                        0xFF38BDF8.toInt(),
+                        0xFFFACC15.toInt()
+                    )
+                }
+                .setOnDismissListener {
+                    if (activeDlDialog === it) {
+                        activeDlDialog = null
+                        dlStatusViews.clear()
+                        dlProgressBars.clear()
+                    }
+                }
+                .create()
+            activeDlDialog = dlg
+            dlg.show()
         }
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            setPadding(48, 8, 48, 24)
+    }
+
+    private fun formatProgressLine(modelLang: Mode, pct: Int): String {
+        val name = labelForModel(modelLang)
+        return if (pct >= 101) "$name: Extracting..." else "$name: Downloading $pct%"
+    }
+
+    private fun updateDownloadUi(modelLang: Mode, pct: Int) {
+        downloadProgress[modelLang] = pct
+        mainHandler.post {
+            val tv = dlStatusViews[modelLang]
+            val bar = dlProgressBars[modelLang]
+            if (tv != null && bar != null) {
+                tv.text = formatProgressLine(modelLang, pct)
+                if (pct >= 101) {
+                    bar.isIndeterminate = true
+                } else {
+                    bar.isIndeterminate = false
+                    bar.progress = pct
+                }
+            }
         }
-        val box = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(statusTv)
-            addView(bar)
-        }
-        val dlg = AlertDialog.Builder(activity)
-            .setTitle("Auto Caption Setup")
-            .setView(box)
-            .setCancelable(false)
-            .create()
-        dlg.show()
+    }
+
+    private fun enqueueDownload(appCtx: Context, modelLang: Mode) {
+        if (downloadProgress.putIfAbsent(modelLang, 0) != null) return
+        val urlStr = if (modelLang == Mode.ENGLISH) MODEL_URL_EN else MODEL_URL_HI
+        val destDir = modelRoot(appCtx, modelLang)
 
         dlExecutor.execute {
-            val tmpZip = File(activity.cacheDir, "vosk_${modelLang.name.lowercase(Locale.US)}.zip")
+            val tmpZip = File(appCtx.cacheDir, "vosk_${modelLang.name.lowercase(Locale.US)}.zip")
             try {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 20000
@@ -324,6 +462,7 @@ object CaptionController {
                 }
                 val total = conn.contentLengthLong.coerceAtLeast(1L)
                 var readTotal = 0L
+                var lastReportedPct = -1
                 BufferedInputStream(conn.inputStream).use { input ->
                     FileOutputStream(tmpZip).use { output ->
                         val buf = ByteArray(16384)
@@ -332,17 +471,14 @@ object CaptionController {
                             output.write(buf, 0, n)
                             readTotal += n
                             val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
-                            mainHandler.post {
-                                bar.progress = pct
-                                statusTv.text = "Downloading offline model... $pct%"
+                            if (pct != lastReportedPct) {
+                                lastReportedPct = pct
+                                updateDownloadUi(modelLang, pct)
                             }
                         }
                     }
                 }
-                mainHandler.post {
-                    bar.isIndeterminate = true
-                    statusTv.text = "Extracting offline model..."
-                }
+                updateDownloadUi(modelLang, 101)
                 if (destDir.exists()) destDir.deleteRecursively()
                 destDir.mkdirs()
                 ZipInputStream(BufferedInputStream(tmpZip.inputStream())).use { zis ->
@@ -366,22 +502,62 @@ object CaptionController {
                     }
                 }
                 tmpZip.delete()
-                val readyDir = findModelDir(activity, modelLang)
+                val readyDir = findModelDir(appCtx, modelLang)
+                downloadProgress.remove(modelLang)
+
                 mainHandler.post {
-                    try { dlg.dismiss() } catch (_: Throwable) { }
-                    downloading.set(false)
-                    if (readyDir != null) {
-                        startLiveAuto(activity, player, target, modelLang, readyDir)
+                    if (downloadProgress.isEmpty()) {
+                        try { activeDlDialog?.dismiss() } catch (_: Throwable) { }
                     } else {
-                        PlaybackErrorUi.show(activity, "Model extract failed", "\u092E\u0949\u0921\u0932 \u0938\u0947\u091F\u0905\u092A \u092B\u0947\u0932 \u0939\u0941\u0906")
+                        dlStatusViews[modelLang]?.text = "${labelForModel(modelLang)}: Ready \u2713"
+                        dlProgressBars[modelLang]?.apply {
+                            isIndeterminate = false
+                            progress = 100
+                        }
+                    }
+
+                    if (readyDir != null) {
+                        val pending = pendingAutoStartMode
+                        val matchesPending = pending != null && (
+                            (modelLang == Mode.ENGLISH && pending == Mode.ENGLISH) ||
+                            (modelLang == Mode.HINDI && (pending == Mode.HINDI || pending == Mode.HINGLISH))
+                        )
+                        val act = lastActivityRef?.get()
+                        val exo = Engine.mp?.player
+                        if (matchesPending && act != null && !act.isFinishing && !act.isDestroyed && exo != null) {
+                            pendingAutoStartMode = null
+                            startLiveAuto(act, exo, pending!!, modelLang, readyDir)
+                        } else {
+                            PlaybackErrorUi.show(
+                                appCtx,
+                                "${labelForModel(modelLang)} pack ready",
+                                "${labelForModel(modelLang)} \u0915\u0948\u092A\u094D\u0936\u0928 \u092A\u0948\u0915 \u0924\u0948\u092F\u093E\u0930 \u0939\u0948",
+                                0xFF22C55E.toInt(),
+                                0xFFFACC15.toInt()
+                            )
+                        }
+                    } else {
+                        PlaybackErrorUi.show(
+                            appCtx,
+                            "${labelForModel(modelLang)} extract failed",
+                            "\u092E\u0949\u0921\u0932 \u0938\u0947\u091F\u0905\u092A \u092B\u0947\u0932 \u0939\u0941\u0906"
+                        )
                     }
                 }
             } catch (_: Throwable) {
                 tmpZip.delete()
+                downloadProgress.remove(modelLang)
                 mainHandler.post {
-                    try { dlg.dismiss() } catch (_: Throwable) { }
-                    downloading.set(false)
-                    PlaybackErrorUi.show(activity, "Download failed (check internet)", "\u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u092B\u0947\u0932 \u0939\u0941\u0906 (\u0907\u0902\u091F\u0930\u0928\u0947\u091F \u091A\u0947\u0915 \u0915\u0930\u0947\u0902)")
+                    if (downloadProgress.isEmpty()) {
+                        try { activeDlDialog?.dismiss() } catch (_: Throwable) { }
+                    } else {
+                        dlStatusViews[modelLang]?.text = "${labelForModel(modelLang)}: Failed"
+                    }
+                    PlaybackErrorUi.show(
+                        appCtx,
+                        "${labelForModel(modelLang)} download failed",
+                        "\u0921\u093E\u0909\u0928\u0932\u094B\u0921 \u092B\u0947\u0932 \u0939\u0941\u0906 (\u0907\u0902\u091F\u0930\u0928\u0947\u091F \u091A\u0947\u0915 \u0915\u0930\u0947\u0902)"
+                    )
                 }
             }
         }
@@ -421,8 +597,9 @@ object CaptionController {
                 voskRecognizer = Recognizer(voskModel, 16000.0f)
                 pendingChunks.set(0)
 
+                // NOTE: Runs on ExoPlayer playback thread - never call ExoPlayer main-thread methods here
                 BoostAudioProcessor.pcmTap = { data, len, sampleRate, channels, encoding ->
-                    if (liveAutoActive && Engine.isPlaying() && pendingChunks.get() < 10) {
+                    if (liveAutoActive && pendingChunks.get() < 12) {
                         val pcm16k = downsampleTo16kMonoPcm16(data, len, sampleRate, channels, encoding)
                         if (pcm16k.isNotEmpty()) {
                             pendingChunks.incrementAndGet()
