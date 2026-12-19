@@ -675,7 +675,7 @@ object CaptionController {
     }
 
     private fun filterCaptionNoise(raw: String, isFinal: Boolean): String {
-        val words = raw.trim().split(Regex("\s+")).filter { it.isNotEmpty() }
+        val words = raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return ""
         if (!isFinal && words.size == 1 && words[0].length <= 1) return ""
         val out = ArrayList<String>(words.size)
