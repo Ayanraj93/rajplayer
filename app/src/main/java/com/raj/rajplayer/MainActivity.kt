@@ -2463,6 +2463,8 @@ class MainActivity : Activity() {
             }
             brandRow.isClickable = true
             brandRow.setOnClickListener { openLatestMedia() }
+            brandRow.isClickable = true
+            brandRow.setOnClickListener { openLatestMedia() }
             head.addView(brandRow, LinearLayout.LayoutParams(0, WC, 1f))
             head.addView(searchLensIconView(if (searchOn) ac else ic, 22, 10, 8) {
                 searchOn = !searchOn
@@ -2675,6 +2677,7 @@ class MainActivity : Activity() {
         val ad = makeAdapter(items, tc, ac)
         curAdapter = ad
         lv.adapter = ad
+        if (Engine.active && q.isEmpty()) scrollListToCurrentMedia()
         if (Engine.active && q.isEmpty()) scrollListToCurrentMedia()
         if (q.isEmpty()) {
             val saved = tabScrollPos[tab]
