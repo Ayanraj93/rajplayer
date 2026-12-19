@@ -2281,6 +2281,9 @@ open class PlayerActivity : Activity() {
             } catch (_: Throwable) {
                 try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
             }
+            } catch (_: Throwable) {
+                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
+            }
             if (::layout.isInitialized) {
                 audioMode = false
                 audioModePanel.visibility = View.GONE
