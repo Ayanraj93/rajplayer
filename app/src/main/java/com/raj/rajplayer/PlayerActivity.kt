@@ -2266,13 +2266,15 @@ open class PlayerActivity : Activity() {
             AudioActivity.audioModeSession = false
             CaptionController.resetToDefaultOff(Engine.mp?.player)
             val mp = Engine.ensure(this)
-            Engine.items.clear()
-            Engine.items.addAll(uris)
-            Engine.names.clear()
-            Engine.names.addAll(names)
-            Engine.isVideo = true
-            Engine.loadAt(this, idx)
-            mp.play()
+            try {
+                Engine.items = ArrayList(uris)
+                Engine.names = ArrayList(names)
+                Engine.isVideo = true
+                Engine.loadAt(this, idx)
+                mp.play()
+            } catch (_: Throwable) {
+                try { Engine.loadAt(this, idx) } catch (_: Throwable) { }
+            }
             if (::layout.isInitialized) {
                 audioMode = false
                 audioModePanel.visibility = View.GONE
