@@ -314,14 +314,9 @@ class AudioActivity : Activity() {
         top.addView(ib("←", 24f, ic) {
             goToVideoList()
         })
-        if (videoSession) {
-            top.addView(ib("Back to Video", 15f, ic) {
-                backToVideoPlayer()
-            })
-        }
         val hdr = TextView(this)
         hdr.text = if (videoSession) "BACKGROUND PLAY" else "NOW PLAYING"
-        hdr.textSize = 13f
+        hdr.textSize = if (videoSession) 13f else 15f
         hdr.setTypeface(null, android.graphics.Typeface.BOLD)
         hdr.setTextColor(tc)
         hdr.alpha = 1f
@@ -329,10 +324,20 @@ class AudioActivity : Activity() {
         hdr.gravity = Gravity.CENTER
         hdr.setSingleLine(true)
         backgroundTitleView = hdr
-        val hdrLp = LinearLayout.LayoutParams(MP, WC)
-        hdrLp.bottomMargin = dp(4)
-        col.addView(hdr, hdrLp)
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        if (videoSession) {
+            top.addView(ib("Back to Video", 15f, ic) {
+                backToVideoPlayer()
+            })
+            val hdrLp = LinearLayout.LayoutParams(MP, WC)
+            hdrLp.bottomMargin = dp(4)
+            col.addView(hdr, hdrLp)
+            top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        } else {
+            hdr.setPadding(dp(6), 0, dp(6), 0)
+            val midLp = LinearLayout.LayoutParams(0, WC, 1f)
+            midLp.gravity = Gravity.CENTER_VERTICAL
+            top.addView(hdr, midLp)
+        }
         val settingsGear = ib("\u2699", 22f, ic) { showStyleCenter() }.also { gearButton = it }
         settingsGear.setOnClickListener {
             settingsGearMotion?.tap()
