@@ -125,6 +125,7 @@ open class PlayerActivity : Activity() {
     private var infoButtonView: TextView? = null
     private var rotateButtonView: ImageView? = null
     private var captionButtonView: ImageView? = null
+    private var captionStableColor: Int? = null
     private var captionOverlayTv: TextView? = null
     private val controlRgbTargets = ArrayList<(Int) -> Unit>()
     private val controlRgbTick = object : Runnable {
@@ -136,7 +137,17 @@ open class PlayerActivity : Activity() {
                     controlRgbTargets.forEach { it(c) }
                     infoButtonView?.let { if (it.visibility == View.VISIBLE) it.setTextColor(c) }
                     rotateButtonView?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
-                    captionButtonView?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
+                    captionButtonView?.let {
+                        if (it.visibility == View.VISIBLE) {
+                            val ccCol = if (CaptionController.isActive()) {
+                                captionStableColor ?: c.also { col -> captionStableColor = col }
+                            } else {
+                                captionStableColor = null
+                                c
+                            }
+                            it.setColorFilter(ccCol)
+                        }
+                    }
                     headphoneButton?.let { if (it.visibility == View.VISIBLE) it.setColorFilter(c) }
                 }
                 if (::lockBtn.isInitialized && lockBtn.visibility == View.VISIBLE) {
@@ -1209,6 +1220,7 @@ open class PlayerActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (CaptionController.handleActivityResult(this, requestCode, resultCode, data)) return
 
         if (requestCode == 741 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
@@ -1751,6 +1763,17 @@ open class PlayerActivity : Activity() {
         captionOverlayTv = capTv
         CaptionController.resetToDefaultOff(Engine.mp?.player)
         CaptionController.bindView(capTv)
+        CaptionController.onActiveChanged = { active ->
+            runOnUiThread {
+                if (active) {
+                    if (captionStableColor == null) captionStableColor = Theme.rgbNow(0f)
+                    captionButtonView?.setColorFilter(captionStableColor!!)
+                } else {
+                    captionStableColor = null
+                    captionButtonView?.setColorFilter(Theme.rgbNow(0f))
+                }
+            }
+        }
         root.addView(topBar, FrameLayout.LayoutParams(MP, WC, Gravity.TOP))
 
         // ---- bottom controls ----
@@ -2379,6 +2402,7 @@ open class PlayerActivity : Activity() {
         super.onDestroy()
         AdManager.markVideoExited()
         ui.removeCallbacksAndMessages(null)
+        CaptionController.onActiveChanged = null
         CaptionController.unbindView(captionOverlayTv)
         captionOverlayTv = null
         if (Engine.listener === lis) Engine.listener = null
