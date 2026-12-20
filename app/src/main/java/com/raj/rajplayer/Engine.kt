@@ -468,22 +468,25 @@ object Engine {
                 }
             }
         })
+        exo.setVideoFrameMetadataListener { _, _, _, _ ->
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (fpsWinStartMs == 0L) {
+                fpsWinStartMs = nowMs
+                fpsWinFrames = 1
+            } else {
+                fpsWinFrames += 1
+                val dt = nowMs - fpsWinStartMs
+                if (dt >= 500L) {
+                    liveRenderedFps = (fpsWinFrames * 1000f) / dt.toFloat()
+                    fpsWinStartMs = nowMs
+                    fpsWinFrames = 0
+                }
+            }
+            this@Engine.renderedFrames += 1L
+        }
         exo.addAnalyticsListener(object : AnalyticsListener {
             override fun onVideoFrameProcessingOffset(eventTime: AnalyticsListener.EventTime, totalProcessingOffsetUs: Long, frameCount: Int) {
-                val nowMs = android.os.SystemClock.elapsedRealtime()
-                if (fpsWinStartMs == 0L) {
-                    fpsWinStartMs = nowMs
-                    fpsWinFrames = frameCount
-                } else {
-                    fpsWinFrames += frameCount
-                    val dt = nowMs - fpsWinStartMs
-                    if (dt >= 500L) {
-                        liveRenderedFps = (fpsWinFrames * 1000f) / dt.toFloat()
-                        fpsWinStartMs = nowMs
-                        fpsWinFrames = 0
-                    }
-                }
-                this@Engine.renderedFrames += frameCount.toLong()
+                // Real-time per-frame FPS is measured via setVideoFrameMetadataListener above.
             }
             override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 videoDecoderName = decoderName
