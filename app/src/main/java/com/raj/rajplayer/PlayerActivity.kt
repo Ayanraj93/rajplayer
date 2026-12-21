@@ -858,7 +858,7 @@ open class PlayerActivity : Activity() {
         val hdr = inf?.hdr ?: "SDR"
         val note = "Video: " + hdr + "   |   Display HDR: " +
                 (if (ColorGrade.hdrSupported(this)) "Supported" else "Standard") +
-                "\nChoose Natural/Vivid/Ultra HDR+ presets or keep Engine OFF for Native HDR Passthrough."
+                "\nPick an HDR preset or keep Engine OFF for Native HDR Passthrough."
         ColorGrade.dialog(this, note, {
             attachVideo()
             applyHdrWindow()

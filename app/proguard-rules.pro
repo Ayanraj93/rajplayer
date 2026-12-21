@@ -30,3 +30,9 @@
 -keep class * implements com.sun.jna.** { *; }
 -dontwarn org.vosk.**
 -dontwarn com.sun.jna.**
+
+# ML Kit Translate R8 rules
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.google.android.gms.internal.mlkit_translate.** { *; }
+-dontwarn com.google.android.gms.internal.mlkit_translate.**

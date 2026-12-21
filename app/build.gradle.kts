@@ -94,6 +94,7 @@ dependencies {
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     // LGPL LAME 3.100 Prefab package; built for Android native ABIs.
     implementation("com.fpliu.ndk.pkg.prefab.android.21:lame:3.100")
+    implementation("com.google.mlkit:translate:17.0.3")
 }
 
 

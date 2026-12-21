@@ -44,9 +44,9 @@ object ColorGrade {
 
     fun hdrLevel(c: Context): Int = p(c).getInt("cg_hdr", 0).coerceIn(0, 100)
     fun bright(c: Context): Int = p(c).getInt("cg_b", 0).coerceIn(-100, 100)
-    fun contrast(c: Context): Int = p(c).getInt("cg_c", 100).coerceIn(50, 200)
-    fun sat(c: Context): Int = p(c).getInt("cg_s", 100).coerceIn(0, 200)
-    fun warm(c: Context): Int = p(c).getInt("cg_w", 0).coerceIn(-50, 50)
+    fun contrast(c: Context): Int = p(c).getInt("cg_c", 100).coerceIn(70, 160)
+    fun sat(c: Context): Int = p(c).getInt("cg_s", 100).coerceIn(0, 170)
+    fun warm(c: Context): Int = p(c).getInt("cg_w", 0).coerceIn(-25, 25)
     fun shadow(c: Context): Int = p(c).getInt("cg_sh", 0).coerceIn(-30, 50)
 
     fun setValue(c: Context, idx: Int, v: Int) {
@@ -61,25 +61,22 @@ object ColorGrade {
     fun matrixPro(hdr: Int, b: Int, con: Int, sat: Int, warm: Int, sh: Int): ColorMatrix {
         val h = hdr.coerceIn(0, 100) / 100f
         val m = ColorMatrix()
-        val effSat = ((sat / 100f) * (1f + h * 0.24f)).coerceIn(0f, 2.5f)
+        val effSat = ((sat.coerceIn(0, 170) / 100f) * (1f + h * 0.15f)).coerceIn(0f, 1.85f)
         m.setSaturation(effSat)
-        val effCon = ((con / 100f) * (1f + h * 0.22f)).coerceIn(0.4f, 2.3f)
-        val t = (-0.46f * effCon + 0.46f) * 255f + (b * 2.1f) + (sh * 0.85f) + (h * 10f)
+        val effCon = ((con.coerceIn(70, 160) / 100f) * (1f + h * 0.13f)).coerceIn(0.65f, 1.72f)
+        val t = (-0.5f * effCon + 0.5f) * 255f + (h * 4.0f)
         m.postConcat(ColorMatrix(floatArrayOf(
             effCon, 0f, 0f, 0f, t,
             0f, effCon, 0f, 0f, t,
             0f, 0f, effCon, 0f, t,
             0f, 0f, 0f, 1f, 0f
         )))
-        if (warm != 0 || h > 0f) {
-            val w = (warm / 100f) * 0.28f
-            val rGain = 1f + w + (h * 0.015f)
-            val gGain = 1f + (h * 0.008f)
-            val bGain = 1f - w + (h * 0.02f)
+        if (warm != 0) {
+            val w = (warm.coerceIn(-25, 25) / 100f) * 0.22f
             m.postConcat(ColorMatrix(floatArrayOf(
-                rGain, 0f, 0f, 0f, 0f,
-                0f, gGain, 0f, 0f, 0f,
-                0f, 0f, bGain, 0f, 0f,
+                1f + w, 0f, 0f, 0f, 0f,
+                0f, 1f + (w * 0.1f), 0f, 0f, 0f,
+                0f, 0f, 1f - w, 0f, 0f,
                 0f, 0f, 0f, 1f, 0f
             )))
         }
@@ -139,17 +136,18 @@ object ColorGrade {
             val w = a.window
             val peak = hdrPeak(a)
             if (Build.VERSION.SDK_INT >= 26) {
-                w.colorMode = when {
+                val targetMode = when {
                     enable && hdrSupported(a) -> ActivityInfo.COLOR_MODE_HDR
                     (enable || on(a)) && wideColorSupported(a) -> ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
                     else -> ActivityInfo.COLOR_MODE_DEFAULT
                 }
+                if (w.colorMode != targetMode) w.colorMode = targetMode
             }
-            setHdrHeadroomSafe(w, if (enable) (if (peak) 5.0f else 3.0f) else 0f)
+            setHdrHeadroomSafe(w, if (enable) (if (peak) 4.0f else 2.5f) else 0f)
             val lp = w.attributes
             if (enable && peak) {
                 if (!savedBrightness.containsKey(a)) savedBrightness[a] = lp.screenBrightness
-                if (lp.screenBrightness < 0.92f) { lp.screenBrightness = 0.92f; w.attributes = lp }
+                if (lp.screenBrightness < 0.94f) { lp.screenBrightness = 0.94f; w.attributes = lp }
             } else if (savedBrightness.containsKey(a)) {
                 val prev = savedBrightness.remove(a) ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 if (lp.screenBrightness != prev) { lp.screenBrightness = prev; w.attributes = lp }
@@ -157,25 +155,22 @@ object ColorGrade {
         } catch (_: Exception) {}
     }
 
-    private val presetNames = arrayOf("Default", "Natural HDR", "Vivid HDR", "Ultra HDR+", "Cinema HDR", "Night HDR", "Warm", "Cool", "B&W")
+    private val presetNames = arrayOf("Native (Off)", "Natural HDR", "Vivid HDR", "Ultra HDR+", "Cinema HDR", "Night HDR")
     private val presetVals = arrayOf(
         intArrayOf(0, 0, 100, 100, 0, 0),
-        intArrayOf(45, 2, 108, 112, 4, 8),
-        intArrayOf(68, 4, 114, 122, 4, 10),
-        intArrayOf(88, 6, 118, 125, 6, 15),
-        intArrayOf(52, -2, 116, 98, 10, 6),
-        intArrayOf(35, 8, 104, 108, 14, 22),
-        intArrayOf(15, 0, 105, 110, 26, 4),
-        intArrayOf(15, 0, 106, 106, -24, 2),
-        intArrayOf(20, 0, 118, 0, 0, 4)
+        intArrayOf(35, 0, 106, 108, 0, 0),
+        intArrayOf(60, 0, 112, 118, 0, 0),
+        intArrayOf(80, 0, 116, 124, 0, 0),
+        intArrayOf(45, 0, 114, 96, 8, 0),
+        intArrayOf(30, 0, 102, 104, 10, 0)
     )
 
     private fun matchingPresetIndex(c: Context): Int {
-        val h = hdrLevel(c); val b = bright(c); val con = contrast(c)
-        val s = sat(c); val w = warm(c); val sh = shadow(c)
-        for (k in presetVals.indices) {
+        if (!on(c)) return 0
+        val h = hdrLevel(c); val con = contrast(c); val s = sat(c); val w = warm(c)
+        for (k in 1 until presetVals.size) {
             val v = presetVals[k]
-            if (v[0] == h && v[1] == b && v[2] == con && v[3] == s && v[4] == w && v[5] == sh) return k
+            if (v[0] == h && v[2] == con && v[3] == s && v[4] == w) return k
         }
         return -1
     }
@@ -214,13 +209,14 @@ object ColorGrade {
         val activeLabel = TextView(a).apply { textSize = 13f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, dp(6)) }
         box.addView(activeLabel)
 
-        val titles = arrayOf("HDR Intensity %", "Brightness", "Contrast %", "Saturation %", "Warmth", "Shadow Lift")
-        val sliderColors = intArrayOf(0xFF00E676.toInt(), 0xFFFFB300.toInt(), 0xFF00E5FF.toInt(), 0xFFFF2E93.toInt(), 0xFFFF6D00.toInt(), 0xFFB388FF.toInt())
-        val mins = intArrayOf(0, -100, 50, 0, -50, -30)
-        val maxs = intArrayOf(100, 100, 200, 200, 50, 50)
+        val titles = arrayOf("HDR Boost", "Contrast", "Saturation")
+        val sliderColors = intArrayOf(0xFF00E676.toInt(), 0xFF00E5FF.toInt(), 0xFFFF2E93.toInt())
+        val sliderKeys = intArrayOf(0, 2, 3)
+        val mins = intArrayOf(0, 70, 0)
+        val maxs = intArrayOf(100, 160, 170)
         val bars = ArrayList<SeekBar>()
         val tvs = ArrayList<TextView>()
-        fun cur(i: Int): Int = when (i) { 0 -> hdrLevel(a); 1 -> bright(a); 2 -> contrast(a); 3 -> sat(a); 4 -> warm(a); else -> shadow(a) }
+        fun cur(i: Int): Int = when (i) { 0 -> hdrLevel(a); 1 -> contrast(a); else -> sat(a) }
 
         val ph = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false }
         val pr = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
@@ -272,7 +268,12 @@ object ColorGrade {
                 if (idx >= 0) {
                     b.setOnClickListener {
                         val v = presetVals[idx]
-                        for (i in 0..5) { setValue(a, i, v[i]); bars[i].progress = v[i] - mins[i]; tvs[i].text = titles[i] + ": " + v[i] }
+                        for (k in 0..5) setValue(a, k, v[k])
+                        for (i in 0..2) {
+                            val sv = v[sliderKeys[i]]
+                            bars[i].progress = sv - mins[i]
+                            tvs[i].text = "${titles[i]}: $sv%"
+                        }
                         if (idx == 0) {
                             setHdrPeak(a, false)
                             if (on(a)) { setOn(a, false); paintToggles(); onMode() } else paintToggles()
@@ -291,9 +292,9 @@ object ColorGrade {
         onBtn.setOnClickListener { setOn(a, !on(a)); paintToggles(); onMode(); rebuildPresets() }
         peakBtn.setOnClickListener { setHdrPeak(a, !hdrPeak(a)); paintToggles(); onValues() }
 
-        for (i in 0..5) {
+        for (i in 0..2) {
             val col = sliderColors[i]
-            val tv = TextView(a).apply { setTextColor(col); textSize = 13f; setTypeface(null, Typeface.BOLD); text = titles[i] + ": " + cur(i); setPadding(0, dp(6), 0, dp(2)) }
+            val tv = TextView(a).apply { setTextColor(col); textSize = 13f; setTypeface(null, Typeface.BOLD); text = "${titles[i]}: ${cur(i)}%"; setPadding(0, dp(8), 0, dp(2)) }
             val sb = SeekBar(a).apply {
                 max = maxs[i] - mins[i]; progress = cur(i) - mins[i]
                 progressTintList = ColorStateList.valueOf(col); thumbTintList = ColorStateList.valueOf(col)
@@ -302,7 +303,10 @@ object ColorGrade {
             sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    val v = p + mins[i]; tv.text = titles[i] + ": " + v; setValue(a, i, v)
+                    val v = p + mins[i]
+                    tv.text = "${titles[i]}: $v%"
+                    setValue(a, sliderKeys[i], v)
+                    setValue(a, 1, 0); setValue(a, 4, 0); setValue(a, 5, 0)
                     if (!on(a)) { setOn(a, true); paintToggles(); onMode() }
                     onValues(); rebuildPresets()
                 }

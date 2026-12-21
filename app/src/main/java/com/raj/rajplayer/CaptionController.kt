@@ -246,7 +246,7 @@ object CaptionController {
     }
 
     private fun updateDisplayForRawText(raw: String) {
-        val clean = raw.trim()
+        val clean = OfflineSubtitleTranslator.sanitizeSubtitle(raw)
         if (clean.isEmpty()) {
             if (lastCueText.isNotEmpty()) {
                 lastCueText = ""
@@ -294,20 +294,22 @@ object CaptionController {
         if (translationCache.containsKey(key) || !translationInFlight.add(key)) return
         netExec.execute {
             try {
-                val res = translateViaGoogleFree(text, tMode.targetLang)
-                if (!res.isNullOrBlank()) {
-                    translationCache[key] = res.trim()
+                val offlineRes = OfflineSubtitleTranslator.translateOfflineSync(text, tMode.targetLang)
+                val candidate = offlineRes ?: translateViaGoogleFree(text, tMode.targetLang)
+                val cleanRes = OfflineSubtitleTranslator.sanitizeSubtitle(candidate ?: "")
+                if (cleanRes.isNotEmpty() && OfflineSubtitleTranslator.isValidTranslation(text, cleanRes)) {
+                    translationCache[key] = cleanRes
                     mainHandler.post {
                         if (translateMode == tMode && isActive()) {
                             if (sourceMode == SourceMode.EXTERNAL) {
                                 val pos = try { Engine.mp?.getTime() ?: -1L } catch (_: Throwable) { -1L }
-                                val cur = if (pos >= 0L) findCueAt(pos)?.text?.trim() ?: "" else ""
+                                val cur = if (pos >= 0L) OfflineSubtitleTranslator.sanitizeSubtitle(findCueAt(pos)?.text ?: "") else ""
                                 if (cur == text) {
-                                    lastCueText = formatTranslated(text, res, tMode)
+                                    lastCueText = formatTranslated(text, cleanRes, tMode)
                                     renderCurrentText()
                                 }
                             } else if (sourceMode == SourceMode.EMBEDDED && lastCueText == text) {
-                                lastCueText = formatTranslated(text, res, tMode)
+                                lastCueText = formatTranslated(text, cleanRes, tMode)
                                 renderCurrentText()
                             }
                         }
@@ -326,8 +328,8 @@ object CaptionController {
         if (list.isEmpty() || tMode == TranslateMode.OFF) return
         var idx = findCueIndexAtOrAfter(posMs)
         var count = 0
-        while (idx in list.indices && count < 4) {
-            val txt = list[idx].text.trim()
+        while (idx in list.indices && count < 6) {
+            val txt = OfflineSubtitleTranslator.sanitizeSubtitle(list[idx].text)
             if (txt.isNotEmpty()) requestAsyncTranslate(txt, tMode)
             idx++
             count++
@@ -1308,11 +1310,87 @@ object CaptionController {
             setTextColor(Color.parseColor("#FFD54F"))
         })
         card.addView(TextView(activity).apply {
-            text = "1. Bilingual subtitles (Hello / \u0939\u0948\u0932\u094B) for any loaded or embedded subtitle\n2. Fast & accurate translation (0 MB extra)"
+            text = "1. Bilingual / Translated subtitles for imported & embedded tracks\n2. Offline ML Kit (fast, zero-garbage) with automatic online fallback"
             textSize = 12.2f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, dp(4), 0, dp(10))
         })
+
+        val packRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#132638"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+            }
+        }
+        val packStatusTv = TextView(activity).apply {
+            text = if (OfflineSubtitleTranslator.hindiPackReady)
+                "Offline Hindi Pack: Ready ✓ (Instant Offline)"
+            else
+                "Offline Hindi Pack (~30 MB): Tap to download"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (OfflineSubtitleTranslator.hindiPackReady) "#00E676" else "#38BDF8"))
+        }
+        val packActionTv = TextView(activity).apply {
+            text = if (OfflineSubtitleTranslator.hindiPackReady) "Delete" else "Download"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0B1220"))
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (OfflineSubtitleTranslator.hindiPackReady) "#F87171" else "#38BDF8"))
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        packRow.addView(packStatusTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        packRow.addView(packActionTv)
+        card.addView(packRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10) })
+
+        fun syncPackUi(ready: Boolean) {
+            packStatusTv.text = if (ready) "Offline Hindi Pack: Ready ✓ (Instant Offline)"
+            else "Offline Hindi Pack (~30 MB): Tap to download"
+            packStatusTv.setTextColor(Color.parseColor(if (ready) "#00E676" else "#38BDF8"))
+            packActionTv.text = if (ready) "Delete" else "Download"
+            packActionTv.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (ready) "#F87171" else "#38BDF8"))
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        OfflineSubtitleTranslator.refreshPackState { ready -> mainHandler.post { syncPackUi(ready) } }
+        packRow.setOnClickListener {
+            if (OfflineSubtitleTranslator.downloading) return@setOnClickListener
+            if (OfflineSubtitleTranslator.hindiPackReady) {
+                OfflineSubtitleTranslator.deleteHindiPack { ok ->
+                    mainHandler.post {
+                        syncPackUi(false)
+                        if (ok) PlaybackErrorUi.show(activity, "Offline pack deleted", "ऑफलाइन पैक हट गया", 0xFF38BDF8.toInt(), 0xFFFACC15.toInt())
+                    }
+                }
+            } else {
+                packStatusTv.text = "Downloading Offline Hindi Pack..."
+                packActionTv.text = "..."
+                OfflineSubtitleTranslator.downloadHindiPack { ok, msg ->
+                    mainHandler.post {
+                        syncPackUi(ok)
+                        translationCache.clear()
+                        PlaybackErrorUi.show(
+                            activity,
+                            if (ok) "Offline Hindi Pack Ready ✓" else "Download failed: $msg",
+                            if (ok) "ऑफलाइन हिंदी ट्रांसलेशन चालू" else "इंटरनेट चेक करें",
+                            if (ok) 0xFF22C55E.toInt() else 0xFFEF4444.toInt(),
+                            0xFFFACC15.toInt()
+                        )
+                    }
+                }
+            }
+        }
 
         var dlg: AlertDialog? = null
         for (m in TranslateMode.values()) {
