@@ -18,7 +18,7 @@ object AppSecurity {
             val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
                 val si = info.signingInfo ?: return null
-                val sigs = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+                val sigs = si.apkContentsSigners?.takeIf { it.isNotEmpty() } ?: si.signingCertificateHistory
                 sigs.firstOrNull()?.toByteArray() ?: return null
             } else {
                 @Suppress("DEPRECATION")

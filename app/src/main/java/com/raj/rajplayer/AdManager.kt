@@ -120,7 +120,12 @@ object AdManager {
             }
         }
 
-        if (initStarted) return
+        if (!canShowAdsNow(app)) return
+        startSdkIfNeeded(app)
+    }
+
+    private fun startSdkIfNeeded(app: Context) {
+        if (initStarted || !canShowAdsNow(app)) return
         initStarted = true
         initPool.execute {
             try {
@@ -167,10 +172,13 @@ object AdManager {
                             val nextCount = MonetizationConfig.FREE_FIRST_LAUNCHES + 1
                             sp.edit().putInt(KEY_LAUNCH_COUNT, nextCount).apply()
                             sessionLaunchCount = nextCount
-                            if (sdkReady && canShowAdsNow(app)) {
-                                preloadAppOpen(app)
-                                preloadInterstitial(app)
-                                preloadRewarded(app)
+                            if (canShowAdsNow(app)) {
+                                startSdkIfNeeded(app)
+                                if (sdkReady) {
+                                    preloadAppOpen(app)
+                                    preloadInterstitial(app)
+                                    preloadRewarded(app)
+                                }
                             }
                             if (activity is MainActivity) {
                                 ui.post { refreshDock(activity) }
@@ -222,27 +230,43 @@ object AdManager {
 
     fun attachBanner(activity: Activity, container: FrameLayout) {
         AppSecurity.enforce(activity)
+        try {
+            attachBannerInternal(activity, container)
+        } catch (_: Throwable) {}
+    }
+
+    private fun attachBannerInternal(activity: Activity, container: FrameLayout) {
         val app = activity.applicationContext
-        if (!initStarted || !mainSessionActive) init(app)
+        if (!mainSessionActive) init(app)
+        if (!canShowAdsNow(activity)) {
+            // 1st install open or Pro: keep UI 100% clean, do not instantiate AdView or MobileAds
+            container.findViewWithTag<View>(DOCK_TAG)?.let { old ->
+                try { bannerViewRef.get()?.destroy() } catch (_: Throwable) {}
+                container.removeView(old)
+            }
+            bannerLoadedOnce = false
+            return
+        }
+        startSdkIfNeeded(app)
 
         AdBlockGuard.bind(activity) {
             ui.post {
-                refreshDock(activity)
-                if (canShowAdsNow(activity) && sdkReady) {
-                    bannerLoadedOnce = true
-                    bannerViewRef.get()?.loadAd(AdRequest.Builder().build())
-                    if (appOpenAd == null) preloadAppOpen(app)
-                    if (interstitialAd == null) preloadInterstitial(app)
-                    if (rewardedAd == null) preloadRewarded(app)
-                }
+                try {
+                    refreshDock(activity)
+                    if (canShowAdsNow(activity) && sdkReady) {
+                        bannerLoadedOnce = true
+                        bannerViewRef.get()?.loadAd(AdRequest.Builder().build())
+                        if (appOpenAd == null) preloadAppOpen(app)
+                        if (interstitialAd == null) preloadInterstitial(app)
+                        if (rewardedAd == null) preloadRewarded(app)
+                    }
+                } catch (_: Throwable) {}
             }
         }
-        if (canShowAdsNow(activity)) {
-            AdBlockGuard.checkAndEnforce(activity)
-        }
+        AdBlockGuard.checkAndEnforce(activity)
 
         container.findViewWithTag<View>(DOCK_TAG)?.let { old ->
-            try { bannerViewRef.get()?.destroy() } catch (_: Exception) {}
+            try { bannerViewRef.get()?.destroy() } catch (_: Throwable) {}
             container.removeView(old)
         }
         bannerLoadedOnce = false

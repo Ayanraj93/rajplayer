@@ -153,6 +153,7 @@ class MainActivity : Activity() {
     // ================= lifecycle =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashCatcher.install(this)
         DisplayHz.install(application)
         DisplayHz.applyMaxHz(this)
         PlaybackErrorUi.attach(this)

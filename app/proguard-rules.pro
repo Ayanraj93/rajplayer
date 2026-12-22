@@ -42,3 +42,12 @@
 -keep class com.google.android.ump.** { *; }
 -dontwarn com.google.android.gms.ads.**
 -dontwarn com.google.android.ump.**
+
+# WorkManager, Startup & AdMob InitProvider rules for R8 Full Mode
+-keep class androidx.work.** { *; }
+-keep class androidx.startup.** { *; }
+-keep class com.google.android.gms.ads.MobileAdsInitProvider { *; }
+-keep class com.google.android.gms.ads.AdActivity { *; }
+-keep class com.google.android.gms.ads.AdView { *; }
+-dontwarn androidx.work.**
+-dontwarn androidx.startup.**
