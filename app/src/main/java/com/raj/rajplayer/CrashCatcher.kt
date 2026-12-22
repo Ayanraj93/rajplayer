@@ -22,8 +22,7 @@ object CrashCatcher {
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 try {
                     val sw = StringWriter()
-                    sw.append("Thread: ").append(thread.name).append("
-")
+                    sw.append("Thread: ").append(thread.name).append('\n')
                     throwable.printStackTrace(PrintWriter(sw))
                     val trace = sw.toString().take(3500)
                     app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
