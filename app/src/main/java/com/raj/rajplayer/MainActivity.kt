@@ -164,13 +164,8 @@ class MainActivity : Activity() {
             }
         }
         AppSecurity.enforce(this)
-        if (LaunchPassLock.isLocked(this)) LaunchPassLock.crashNow()
         frame = FrameLayout(this)
         setContentView(frame)
-        if (!LaunchPassLock.isUnlocked(this)) {
-            LaunchPassLock.showLockScreen(this, frame) { recreate() }
-            return
-        }
         PerfBoost.startLaunchTurbo(this, 5000L)
         loadDiskMediaCache()
         AdManager.init(this)
@@ -193,7 +188,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!LaunchPassLock.isUnlocked(this)) return
         PerfBoost.startLaunchTurbo(this, 4500L)
         AdManager.showPendingInterstitial(this)
         if (isFinishing) return
@@ -230,7 +224,6 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        if (!LaunchPassLock.isUnlocked(this)) { super.onPause(); return }
         saveListScroll()
         permissionGrantedAtPause = hasFullMediaPerm() && hasAllFilesAccess()
         stopSettingsGearAnimation()
@@ -246,7 +239,6 @@ class MainActivity : Activity() {
     }
 
     private fun handleBackAction() {
-        if (!LaunchPassLock.isUnlocked(this)) { finishAffinity(); return }
         if (selectMode) {
             exitSelect()
         } else if (inSettings) {

@@ -41,6 +41,8 @@ object ColorGrade {
     fun setOn(c: Context, v: Boolean) { p(c).edit().putBoolean("cg_on", v).apply() }
     fun hdrPeak(c: Context): Boolean = p(c).getBoolean("cg_hdr_peak", false)
     fun setHdrPeak(c: Context, v: Boolean) { p(c).edit().putBoolean("cg_hdr_peak", v).apply() }
+    fun screenBright(c: Context): Int = p(c).getInt("cg_scr_b", 0).coerceIn(0, 100)
+    fun setScreenBright(c: Context, v: Int) { p(c).edit().putInt("cg_scr_b", v.coerceIn(0, 100)).apply() }
 
     fun hdrLevel(c: Context): Int = p(c).getInt("cg_hdr", 0).coerceIn(0, 100)
     fun bright(c: Context): Int = p(c).getInt("cg_b", 0).coerceIn(-100, 100)
@@ -145,9 +147,18 @@ object ColorGrade {
             }
             setHdrHeadroomSafe(w, if (enable) (if (peak) 4.0f else 2.5f) else 0f)
             val lp = w.attributes
-            if (enable && peak) {
+            val manualScr = screenBright(a)
+            val exiting = a.isFinishing || a.isDestroyed
+            if (!exiting && manualScr > 0) {
                 if (!savedBrightness.containsKey(a)) savedBrightness[a] = lp.screenBrightness
-                if (lp.screenBrightness < 0.94f) { lp.screenBrightness = 0.94f; w.attributes = lp }
+                val target = (manualScr / 100f).coerceIn(0.05f, 1.0f)
+                if (kotlin.math.abs(lp.screenBrightness - target) > 0.005f) {
+                    lp.screenBrightness = target
+                    w.attributes = lp
+                }
+            } else if (!exiting && enable && peak) {
+                if (!savedBrightness.containsKey(a)) savedBrightness[a] = lp.screenBrightness
+                if (lp.screenBrightness < 0.95f) { lp.screenBrightness = 0.95f; w.attributes = lp }
             } else if (savedBrightness.containsKey(a)) {
                 val prev = savedBrightness.remove(a) ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 if (lp.screenBrightness != prev) { lp.screenBrightness = prev; w.attributes = lp }
@@ -205,6 +216,36 @@ object ColorGrade {
         paintToggles()
         box.addView(onBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, dp(4)) })
         box.addView(peakBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(4), 0, dp(8)) })
+
+        val scrColor = 0xFFFFD166.toInt()
+        val curScr = screenBright(a)
+        val scrTv = TextView(a).apply {
+            setTextColor(scrColor)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            text = "HDR Screen Brightness: " + (if (curScr == 0) "Auto" else "$curScr%")
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        val scrSb = SeekBar(a).apply {
+            max = 100
+            progress = curScr
+            progressTintList = ColorStateList.valueOf(scrColor)
+            thumbTintList = ColorStateList.valueOf(scrColor)
+            progressBackgroundTintList = ColorStateList.valueOf(0xFF3A424E.toInt())
+        }
+        scrSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val clean = if (p in 1..4) 5 else p
+                scrTv.text = "HDR Screen Brightness: " + (if (clean == 0) "Auto" else "$clean%")
+                setScreenBright(a, clean)
+                onValues()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        box.addView(scrTv)
+        box.addView(scrSb)
 
         val activeLabel = TextView(a).apply { textSize = 13f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, dp(6)) }
         box.addView(activeLabel)
@@ -275,6 +316,9 @@ object ColorGrade {
                             tvs[i].text = "${titles[i]}: $sv%"
                         }
                         if (idx == 0) {
+                            setScreenBright(a, 0)
+                            scrSb.progress = 0
+                            scrTv.text = "HDR Screen Brightness: Auto"
                             setHdrPeak(a, false)
                             if (on(a)) { setOn(a, false); paintToggles(); onMode() } else paintToggles()
                         } else {
@@ -325,6 +369,7 @@ object ColorGrade {
         val dlg = AlertDialog.Builder(a).setTitle("HDR & Colour Grading").setView(ScrollView(a).apply { addView(box) })
             .setNeutralButton("Reset") { _, _ ->
                 for (i in 0..5) setValue(a, i, presetVals[0][i])
+                setScreenBright(a, 0)
                 setHdrPeak(a, false)
                 val wasOn = on(a); setOn(a, false)
                 if (wasOn) onMode()

@@ -40,7 +40,7 @@ object AppSecurity {
     fun verify(ctx: Context): Boolean {
         if (ctx.packageName != EXPECTED_PKG) return false
         val masked = SigLockData.MASKED
-        if (masked.size != 32) return true
+        if (masked.size != 32) return false
         if (isDebug(ctx)) return false
         val actual = getApkSha256Bytes(ctx) ?: return false
         if (actual.size != 32) return false

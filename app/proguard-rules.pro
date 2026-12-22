@@ -36,3 +36,9 @@
 -dontwarn com.google.mlkit.**
 -keep class com.google.android.gms.internal.mlkit_translate.** { *; }
 -dontwarn com.google.android.gms.internal.mlkit_translate.**
+
+# Google Mobile Ads (AdMob) R8 rules
+-keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.android.ump.** { *; }
+-dontwarn com.google.android.gms.ads.**
+-dontwarn com.google.android.ump.**
