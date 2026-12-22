@@ -15,6 +15,21 @@ internal object OfflineSubtitleTranslator {
     var downloading: Boolean = false
         private set
 
+    @Volatile
+    var downloadStartMs: Long = 0L
+        private set
+
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<(Boolean, String) -> Unit>()
+
+    private fun notifyDownloadDone(ok: Boolean, msg: String) {
+        downloadStartMs = 0L
+        val snapshot = downloadListeners.toList()
+        downloadListeners.clear()
+        for (cb in snapshot) {
+            try { cb(ok, msg) } catch (_: Throwable) {}
+        }
+    }
+
     private val lock = Any()
     private var enToHi: Translator? = null
     private var hiToEn: Translator? = null
@@ -97,11 +112,10 @@ internal object OfflineSubtitleTranslator {
     }
 
     fun downloadHindiPack(onComplete: (Boolean, String) -> Unit) {
-        if (downloading) {
-            onComplete(false, "Already downloading...")
-            return
-        }
+        downloadListeners.add(onComplete)
+        if (downloading) return
         downloading = true
+        downloadStartMs = android.os.SystemClock.elapsedRealtime()
         try {
             val model = TranslateRemoteModel.Builder(TranslateLanguage.HINDI).build()
             val cond = DownloadConditions.Builder().build()
@@ -109,15 +123,15 @@ internal object OfflineSubtitleTranslator {
                 .addOnSuccessListener {
                     downloading = false
                     hindiPackReady = true
-                    onComplete(true, "Offline Hindi pack ready")
+                    notifyDownloadDone(true, "Offline Hindi pack ready")
                 }
                 .addOnFailureListener { e ->
                     downloading = false
-                    onComplete(false, e.localizedMessage ?: "Download failed")
+                    notifyDownloadDone(false, e.localizedMessage ?: "Download failed")
                 }
         } catch (t: Throwable) {
             downloading = false
-            onComplete(false, t.localizedMessage ?: "Download error")
+            notifyDownloadDone(false, t.localizedMessage ?: "Download error")
         }
     }
 

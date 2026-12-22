@@ -408,6 +408,147 @@ object CaptionController {
         return out
     }
 
+
+    private fun fmtElapsedMs(startMs: Long): String {
+        if (startMs <= 0L) return "00:00"
+        val sec = ((SystemClock.elapsedRealtime() - startMs) / 1000L).coerceAtLeast(0L)
+        return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L)
+    }
+
+    private fun showOfflinePackProgressDialog(activity: Activity, onStateChanged: ((Boolean) -> Unit)? = null) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F1524"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(2), Color.parseColor("#38BDF8"))
+            }
+        }
+        box.addView(TextView(activity).apply {
+            text = "Downloading Offline Hindi Pack"
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFD54F"))
+        })
+        val subTv = TextView(activity).apply {
+            text = "Size: ~30 MB  •  Elapsed: ${fmtElapsedMs(OfflineSubtitleTranslator.downloadStartMs)}"
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        box.addView(subTv)
+        val pb = android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+        }
+        box.addView(pb, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10) })
+        box.addView(TextView(activity).apply {
+            text = "इंटरनेट चालू रखें। Hide दबाने पर भी डाउनलोड बैकग्राउंड में चलता रहेगा और पूरा होते ही अलर्ट आ जाएगा।"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        var pDlg: AlertDialog? = null
+        var timerAlive = true
+        val hideBtn = TextView(activity).apply {
+            text = "Hide (Background)"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0B1220"))
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#38BDF8"))
+                cornerRadius = dp(12).toFloat()
+            }
+            setOnClickListener {
+                timerAlive = false
+                pDlg?.dismiss()
+                PlaybackErrorUi.show(
+                    activity,
+                    "Downloading in background...",
+                    "बैकग्राउंड में डाउनलोड जारी है",
+                    0xFF38BDF8.toInt(),
+                    0xFFFACC15.toInt()
+                )
+            }
+        }
+        box.addView(hideBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val tickRun = object : Runnable {
+            override fun run() {
+                if (!timerAlive || !OfflineSubtitleTranslator.downloading) return
+                subTv.text = "Size: ~30 MB  •  Elapsed: ${fmtElapsedMs(OfflineSubtitleTranslator.downloadStartMs)}"
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+
+        val progressDialog = AlertDialog.Builder(activity).setView(box).create()
+        progressDialog.setCancelable(true)
+        progressDialog.setCanceledOnTouchOutside(true)
+        progressDialog.setOnDismissListener { timerAlive = false }
+        pDlg = progressDialog
+        progressDialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout((activity.resources.displayMetrics.widthPixels * 0.88f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        progressDialog.show()
+        mainHandler.post(tickRun)
+
+        OfflineSubtitleTranslator.downloadHindiPack { ok, msg ->
+            mainHandler.post {
+                timerAlive = false
+                try { pDlg?.dismiss() } catch (_: Throwable) {}
+                if (ok) translationCache.clear()
+                onStateChanged?.invoke(ok)
+                PlaybackErrorUi.show(
+                    activity,
+                    if (ok) "Offline Hindi Pack Ready ✓" else "Download failed: $msg",
+                    if (ok) "ऑफलाइन हिंदी ट्रांसलेशन चालू" else "इंटरनेट चेक करें",
+                    if (ok) 0xFF22C55E.toInt() else 0xFFEF4444.toInt(),
+                    0xFFFACC15.toInt()
+                )
+            }
+        }
+    }
+
+    private fun handleOfflinePackTap(activity: Activity) {
+        if (OfflineSubtitleTranslator.downloading || !OfflineSubtitleTranslator.hindiPackReady) {
+            showOfflinePackProgressDialog(activity)
+            return
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Offline Hindi Pack Ready ✓")
+            .setMessage("Offline ML Kit Hindi/English translation pack (~30 MB) is installed. Remove it to free storage?")
+            .setPositiveButton("Keep", null)
+            .setNegativeButton("Delete") { _, _ ->
+                OfflineSubtitleTranslator.deleteHindiPack { ok ->
+                    mainHandler.post {
+                        if (ok) {
+                            PlaybackErrorUi.show(
+                                activity,
+                                "Offline pack deleted",
+                                "ऑफलाइन पैक हट गया",
+                                0xFF38BDF8.toInt(),
+                                0xFFFACC15.toInt()
+                            )
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
     // ================= MAIN CC DIALOG =================
     fun openDialog(activity: Activity, player: ExoPlayer?) {
         val d = activity.resources.displayMetrics.density
@@ -595,6 +736,30 @@ object CaptionController {
         ) {
             openTranslateDialog(activity)
         }
+
+        // 4b. Dedicated Offline Hindi Pack button on main CC menu
+        val offSub = when {
+            OfflineSubtitleTranslator.downloading ->
+                "Downloading (~30 MB)... ${fmtElapsedMs(OfflineSubtitleTranslator.downloadStartMs)} • Tap to view"
+            OfflineSubtitleTranslator.hindiPackReady ->
+                "Ready ✓ (Instant Offline) • Tap to manage/delete"
+            else ->
+                "~30 MB on-demand • Tap to download for offline translate"
+        }
+        val offAccent = when {
+            OfflineSubtitleTranslator.downloading -> "#FFD54F"
+            OfflineSubtitleTranslator.hindiPackReady -> "#00E676"
+            else -> "#38BDF8"
+        }
+        addMenuButton(
+            "Offline Hindi Pack (ML Kit)",
+            offSub,
+            offAccent,
+            selected = OfflineSubtitleTranslator.hindiPackReady || OfflineSubtitleTranslator.downloading
+        ) {
+            handleOfflinePackTap(activity)
+        }
+        OfflineSubtitleTranslator.refreshPackState()
 
         // 5. Live AI Caption (Bluetooth OK)
         addMenuButton(
