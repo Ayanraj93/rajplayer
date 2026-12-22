@@ -11,3 +11,4 @@ __pycache__/
 *.bak
 *.bak_*
 *.backup
+app/release.jks

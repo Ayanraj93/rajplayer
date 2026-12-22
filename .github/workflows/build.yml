@@ -82,8 +82,27 @@ jobs:
       - name: Verify Media3 engine source
         run: bash ./verify_media3_engine.sh
 
+      - name: Decode Private Release Keystore
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_B64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > app/release.jks
+            ls -lh app/release.jks
+          else
+            echo "WARNING: RELEASE_KEYSTORE_B64 not set, using debug.keystore"
+          fi
+
       - name: Build slim release APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Cleanup Private Keystore
+        if: always()
+        run: rm -f app/release.jks
 
       - name: Verify MP3 encoder ABIs and APK size
         run: |

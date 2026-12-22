@@ -29,6 +29,12 @@ android {
         }
     }
 
+    val relKsFile = file("release.jks")
+    val relStorePass = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
+    val relKeyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
+    val relKeyPass = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+    val hasPrivateReleaseKey = relKsFile.exists() && relStorePass.isNotEmpty() && relKeyAlias.isNotEmpty() && relKeyPass.isNotEmpty()
+
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
@@ -36,8 +42,15 @@ android {
             keyAlias = "rajplayer"
             keyPassword = "rajplayer123"
         }
+        if (hasPrivateReleaseKey) {
+            create("release") {
+                storeFile = relKsFile
+                storePassword = relStorePass
+                keyAlias = relKeyAlias
+                keyPassword = relKeyPass
+            }
+        }
     }
-
 
     buildTypes {
         getByName("release") {
@@ -47,7 +60,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasPrivateReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -100,28 +117,39 @@ dependencies {
 
 
 // Auto-inject XOR-obfuscated SHA-256 of active signing keystore into SigLockData.kt before compile
-val sigKsFile = file("debug.keystore")
+val sigRelFile = file("release.jks")
+val sigRelPass = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
+val sigRelAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
+val usePrivateSigKey = sigRelFile.exists() && sigRelPass.isNotEmpty() && sigRelAlias.isNotEmpty()
+val sigKsFile = if (usePrivateSigKey) sigRelFile else file("debug.keystore")
+val sigKsPass = if (usePrivateSigKey) sigRelPass else "rajplayer123"
+val sigKsAlias = if (usePrivateSigKey) sigRelAlias else "rajplayer"
 val sigOutFile = file("src/main/java/com/raj/rajplayer/SigLockData.kt")
 val generateSigLock = tasks.register("generateSigLock") {
     doLast {
         val bytes: IntArray = if (sigKsFile.exists()) {
             val ks: KeyStore = try {
-                KeyStore.getInstance(sigKsFile, "rajplayer123".toCharArray())
+                KeyStore.getInstance(sigKsFile, sigKsPass.toCharArray())
             } catch (_: Exception) {
-                KeyStore.getInstance("JKS").also { store ->
-                    sigKsFile.inputStream().use { input ->
-                        store.load(input, "rajplayer123".toCharArray())
+                try {
+                    KeyStore.getInstance("PKCS12").also { store ->
+                        sigKsFile.inputStream().use { input -> store.load(input, sigKsPass.toCharArray()) }
+                    }
+                } catch (_: Exception) {
+                    KeyStore.getInstance("JKS").also { store ->
+                        sigKsFile.inputStream().use { input -> store.load(input, sigKsPass.toCharArray()) }
                     }
                 }
             }
             val alias: String? = when {
-                ks.containsAlias("rajplayer") -> "rajplayer"
+                ks.containsAlias(sigKsAlias) -> sigKsAlias
                 ks.aliases().hasMoreElements() -> ks.aliases().nextElement()
                 else -> null
             }
             if (alias != null) {
                 val cert = ks.getCertificate(alias)
                 val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                println("SigLockData locked to ${sigKsFile.name} (alias=$alias)")
                 IntArray(digest.size) { i -> (digest[i].toInt() and 0xFF) xor ((0x5A + i * 13) and 0xFF) }
             } else IntArray(0)
         } else IntArray(0)
