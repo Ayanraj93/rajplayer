@@ -115,7 +115,7 @@ object AdBlockGuard {
         if (onCleared != null) onClearCallback = onCleared
         registerCallbackOnce(activity.applicationContext)
 
-        if (ProManager.isAdFree(activity)) {
+        if (ProManager.isAdFree(activity) || !AdManager.isAdsSessionActive(activity)) {
             blocked = false
             lastReason = ""
             dismissDialog()

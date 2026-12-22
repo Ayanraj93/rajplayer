@@ -1,10 +1,12 @@
 package com.raj.rajplayer
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -24,6 +26,7 @@ import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.OnUserEarnedRewardListener
+import com.google.android.gms.ads.appopen.AppOpenAd
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
@@ -32,27 +35,91 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
 object AdManager {
-    private const val DOCK_TAG = "lp_ad_dock_v2"
+    private const val DOCK_TAG = "lp_ad_dock_v3"
+    private const val PAUSE_TAG = "lp_pause_ad_v1"
+    private const val PREF_AD_STATE = "lp_ad_state_v1"
+    private const val KEY_LAUNCH_COUNT = "launch_count"
+
     private val initPool = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
 
     @Volatile private var initStarted = false
     @Volatile private var sdkReady = false
+    @Volatile private var lifecycleInstalled = false
+    @Volatile private var mainSessionActive = false
+    @Volatile private var sessionLaunchCount = 0
+    @Volatile private var firstSessionStartedMs = 0L
+
+    // App Open Ad state
+    private var appOpenAd: AppOpenAd? = null
+    private var appOpenLoadedMs = 0L
+    private var loadingAppOpen = false
+    private var lastAppOpenShownMs = 0L
+    private var pendingColdAppOpen = false
+    private var coldOpenDeadlineMs = 0L
+    private var startedActivityCount = 0
+    private var backgroundedAtMs = 0L
+    private var currentActivityRef = WeakReference<Activity?>(null)
+
+    // Interstitial & Rewarded state
     @Volatile private var pendingInterstitial = false
+    @Volatile private var forceLongVideoExitAd = false
     @Volatile private var exitCount = 0
     @Volatile private var lastInterstitialMs = 0L
-
     private var interstitialAd: InterstitialAd? = null
     private var loadingInterstitial = false
     private var rewardedAd: RewardedAd? = null
     private var loadingRewarded = false
+
+    // Home Banner Dock state
     private var bannerViewRef = WeakReference<AdView?>(null)
     private var dockRef = WeakReference<LinearLayout?>(null)
+    private var bannerLoadedOnce = false
+
+    // Player Watch-Time Mid-Roll & Pause Banner state
+    private var lastTickElapsedMs = 0L
+    private var totalWatchMs = 0L
+    private var midrollWatchMs = 0L
+    private var currentVideoDurationMs = 0L
+    private var midrollCountdownActive = false
+    private var midrollShowing = false
+    private var pausedSinceMs = 0L
+    private var pauseBannerDismissed = false
+    private var pauseBannerWrapRef = WeakReference<FrameLayout?>(null)
+    private var pauseAdViewRef = WeakReference<AdView?>(null)
+
+    private fun statePrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(PREF_AD_STATE, Context.MODE_PRIVATE)
+
+    fun isAdsSessionActive(ctx: Context): Boolean {
+        val count = if (sessionLaunchCount > 0) sessionLaunchCount
+        else statePrefs(ctx).getInt(KEY_LAUNCH_COUNT, 0)
+        return count > MonetizationConfig.FREE_FIRST_LAUNCHES
+    }
+
+    private fun canShowAdsNow(ctx: Context): Boolean =
+        isAdsSessionActive(ctx) && !ProManager.isAdFree(ctx)
 
     fun init(ctx: Context) {
         AppSecurity.enforce(ctx)
         val app = ctx.applicationContext
         ProManager.refreshLicenseIfDueAsync(app)
+        installLifecycle(app)
+
+        if (!mainSessionActive) {
+            mainSessionActive = true
+            val sp = statePrefs(app)
+            val nextCount = sp.getInt(KEY_LAUNCH_COUNT, 0) + 1
+            sp.edit().putInt(KEY_LAUNCH_COUNT, nextCount).apply()
+            sessionLaunchCount = nextCount
+            if (nextCount == 1) {
+                firstSessionStartedMs = SystemClock.elapsedRealtime()
+            } else if (!ProManager.isAdFree(app)) {
+                pendingColdAppOpen = true
+                coldOpenDeadlineMs = SystemClock.elapsedRealtime() + 4500L
+            }
+        }
+
         if (initStarted) return
         initStarted = true
         initPool.execute {
@@ -60,9 +127,14 @@ object AdManager {
                 MobileAds.initialize(app) {
                     sdkReady = true
                     ui.post {
-                        if (!ProManager.isAdFree(app)) {
+                        if (canShowAdsNow(app)) {
+                            preloadAppOpen(app)
                             preloadInterstitial(app)
                             preloadRewarded(app)
+                            if (!bannerLoadedOnce) {
+                                bannerLoadedOnce = true
+                                try { bannerViewRef.get()?.loadAd(AdRequest.Builder().build()) } catch (_: Throwable) {}
+                            }
                         }
                     }
                 }
@@ -72,27 +144,108 @@ object AdManager {
         }
     }
 
+    private fun installLifecycle(appCtx: Context) {
+        if (lifecycleInstalled) return
+        val app = appCtx as? Application ?: return
+        lifecycleInstalled = true
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+
+            override fun onActivityStarted(activity: Activity) {
+                currentActivityRef = WeakReference(activity)
+                val wasBackground = (startedActivityCount == 0 && backgroundedAtMs > 0L)
+                startedActivityCount++
+                if (wasBackground) {
+                    val now = SystemClock.elapsedRealtime()
+                    val awayMs = now - backgroundedAtMs
+                    backgroundedAtMs = 0L
+                    // Returning from background after >= 10s (ignores quick permission prompts on 1st launch)
+                    if (sessionLaunchCount <= MonetizationConfig.FREE_FIRST_LAUNCHES) {
+                        val usedEnough = firstSessionStartedMs > 0L && (now - firstSessionStartedMs) >= 25_000L
+                        if (awayMs >= 10_000L && usedEnough) {
+                            val sp = statePrefs(app)
+                            val nextCount = MonetizationConfig.FREE_FIRST_LAUNCHES + 1
+                            sp.edit().putInt(KEY_LAUNCH_COUNT, nextCount).apply()
+                            sessionLaunchCount = nextCount
+                            if (sdkReady && canShowAdsNow(app)) {
+                                preloadAppOpen(app)
+                                preloadInterstitial(app)
+                                preloadRewarded(app)
+                            }
+                            if (activity is MainActivity) {
+                                ui.post { refreshDock(activity) }
+                            }
+                        }
+                    } else if (awayMs >= 10_000L && activity is MainActivity) {
+                        ui.postDelayed({ maybeShowAppOpen(activity) }, 250L)
+                    }
+                }
+            }
+
+            override fun onActivityResumed(activity: Activity) {
+                currentActivityRef = WeakReference(activity)
+            }
+
+            override fun onActivityPaused(activity: Activity) {
+                if (activity is PlayerActivity) {
+                    lastTickElapsedMs = 0L
+                    hidePauseBanner()
+                }
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                if (startedActivityCount == 0) {
+                    backgroundedAtMs = SystemClock.elapsedRealtime()
+                }
+            }
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+
+            override fun onActivityDestroyed(activity: Activity) {
+                if (activity is MainActivity && !activity.isChangingConfigurations) {
+                    mainSessionActive = false
+                }
+            }
+        })
+    }
+
+    private fun adaptiveBannerSize(activity: Activity): AdSize {
+        return try {
+            val dm = activity.resources.displayMetrics
+            val widthDp = (dm.widthPixels / dm.density).toInt().coerceAtLeast(320)
+            AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp)
+        } catch (_: Throwable) {
+            AdSize.BANNER
+        }
+    }
+
     fun attachBanner(activity: Activity, container: FrameLayout) {
         AppSecurity.enforce(activity)
         val app = activity.applicationContext
-        if (!initStarted) init(app)
+        if (!initStarted || !mainSessionActive) init(app)
 
         AdBlockGuard.bind(activity) {
             ui.post {
                 refreshDock(activity)
-                if (!ProManager.isAdFree(activity) && sdkReady) {
+                if (canShowAdsNow(activity) && sdkReady) {
+                    bannerLoadedOnce = true
                     bannerViewRef.get()?.loadAd(AdRequest.Builder().build())
+                    if (appOpenAd == null) preloadAppOpen(app)
                     if (interstitialAd == null) preloadInterstitial(app)
                     if (rewardedAd == null) preloadRewarded(app)
                 }
             }
         }
-        AdBlockGuard.checkAndEnforce(activity)
+        if (canShowAdsNow(activity)) {
+            AdBlockGuard.checkAndEnforce(activity)
+        }
 
         container.findViewWithTag<View>(DOCK_TAG)?.let { old ->
             try { bannerViewRef.get()?.destroy() } catch (_: Exception) {}
             container.removeView(old)
         }
+        bannerLoadedOnce = false
 
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
@@ -137,7 +290,7 @@ object AdManager {
         dock.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val adView = AdView(activity).apply {
-            setAdSize(AdSize.BANNER)
+            setAdSize(adaptiveBannerSize(activity))
             adUnitId = MonetizationConfig.ADMOB_BANNER_ID
             adListener = object : AdListener() {
                 override fun onAdLoaded() {
@@ -148,30 +301,31 @@ object AdManager {
                 }
             }
         }
-        dock.addView(adView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dock.addView(adView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val dockLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         container.addView(dock, dockLp)
         dockRef = WeakReference(dock)
         bannerViewRef = WeakReference(adView)
 
-        if (ProManager.isAdFree(activity)) {
-            dock.visibility = View.GONE
-        } else {
-            dock.visibility = View.VISIBLE
-            try { adView.loadAd(AdRequest.Builder().build()) } catch (_: Throwable) {}
-        }
+        refreshDock(activity)
     }
 
     private fun refreshDock(activity: Activity) {
         val dock = dockRef.get() ?: return
-        if (ProManager.isAdFree(activity)) {
+        if (!canShowAdsNow(activity)) {
             dock.visibility = View.GONE
             AdBlockGuard.dismissDialog()
             try { bannerViewRef.get()?.pause() } catch (_: Exception) {}
         } else {
             dock.visibility = View.VISIBLE
-            try { bannerViewRef.get()?.resume() } catch (_: Exception) {}
+            try {
+                bannerViewRef.get()?.resume()
+                if (!bannerLoadedOnce) {
+                    bannerLoadedOnce = true
+                    bannerViewRef.get()?.loadAd(AdRequest.Builder().build())
+                }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -181,26 +335,294 @@ object AdManager {
         }
     }
 
+    // ---------- App Open Ad (2nd+ Launch & Background Return) ----------
+    private fun preloadAppOpen(appCtx: Context) {
+        if (loadingAppOpen || !canShowAdsNow(appCtx)) return
+        val now = SystemClock.elapsedRealtime()
+        if (appOpenAd != null && now - appOpenLoadedMs < 3L * 60L * 60_000L) return
+        loadingAppOpen = true
+        try {
+            AppOpenAd.load(
+                appCtx,
+                MonetizationConfig.ADMOB_APP_OPEN_ID,
+                AdRequest.Builder().build(),
+                object : AppOpenAd.AppOpenAdLoadCallback() {
+                    override fun onAdLoaded(ad: AppOpenAd) {
+                        loadingAppOpen = false
+                        appOpenAd = ad
+                        appOpenLoadedMs = SystemClock.elapsedRealtime()
+                        AdBlockGuard.reportAdLoaded()
+                        if (pendingColdAppOpen && SystemClock.elapsedRealtime() <= coldOpenDeadlineMs) {
+                            val act = currentActivityRef.get()
+                            if (act is MainActivity && !act.isFinishing && !act.isDestroyed) {
+                                pendingColdAppOpen = false
+                                maybeShowAppOpen(act)
+                            }
+                        } else {
+                            pendingColdAppOpen = false
+                        }
+                    }
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        loadingAppOpen = false
+                        appOpenAd = null
+                        pendingColdAppOpen = false
+                        AdBlockGuard.reportAdFailed(error.code)
+                    }
+                }
+            )
+        } catch (_: Throwable) {
+            loadingAppOpen = false
+        }
+    }
+
+    private fun maybeShowAppOpen(activity: Activity) {
+        if (activity !is MainActivity || activity.isFinishing || activity.isDestroyed) return
+        if (!canShowAdsNow(activity) || AdBlockGuard.isBlocked()) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastAppOpenShownMs > 0L && now - lastAppOpenShownMs < MonetizationConfig.APP_OPEN_COOLDOWN_MS) return
+        val ad = appOpenAd
+        if (ad == null || now - appOpenLoadedMs >= 3L * 60L * 60_000L) {
+            appOpenAd = null
+            preloadAppOpen(activity.applicationContext)
+            return
+        }
+        appOpenAd = null
+        lastAppOpenShownMs = now
+        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                preloadAppOpen(activity.applicationContext)
+            }
+            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                preloadAppOpen(activity.applicationContext)
+            }
+        }
+        try {
+            ad.show(activity)
+        } catch (_: Exception) {
+            preloadAppOpen(activity.applicationContext)
+        }
+    }
+
+    // ---------- Player Watch-Time Mid-Roll + Pause Banner + Movie Exit ----------
+    fun onPlayerTick(
+        activity: Activity,
+        isPlaying: Boolean,
+        isAudioMode: Boolean,
+        isPip: Boolean,
+        videoDurationMs: Long,
+        pauseAction: () -> Unit,
+        resumeAction: () -> Unit
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (videoDurationMs > 0L) currentVideoDurationMs = videoDurationMs
+        if (!canShowAdsNow(activity)) {
+            hidePauseBanner()
+            return
+        }
+        if (isAudioMode || isPip) {
+            lastTickElapsedMs = 0L
+            pausedSinceMs = 0L
+            hidePauseBanner()
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (isPlaying) {
+            pausedSinceMs = 0L
+            pauseBannerDismissed = false
+            hidePauseBanner()
+
+            if (lastTickElapsedMs > 0L && !midrollShowing) {
+                val delta = (now - lastTickElapsedMs).coerceIn(0L, 2000L)
+                totalWatchMs += delta
+                midrollWatchMs += delta
+            }
+            lastTickElapsedMs = now
+
+            // Preload interstitial early so mid-roll never causes a blank pause
+            if (midrollWatchMs >= MonetizationConfig.MIDROLL_WATCH_INTERVAL_MS / 2 && interstitialAd == null && sdkReady) {
+                preloadInterstitial(activity.applicationContext)
+            }
+
+            if (!midrollCountdownActive && !midrollShowing &&
+                midrollWatchMs >= MonetizationConfig.MIDROLL_WATCH_INTERVAL_MS &&
+                !AdBlockGuard.isBlocked() && interstitialAd != null
+            ) {
+                midrollCountdownActive = true
+                Toast.makeText(activity, "Ad break in 3s... (Go Pro for Ad-Free)", Toast.LENGTH_SHORT).show()
+                ui.postDelayed({
+                    midrollCountdownActive = false
+                    if (activity.isFinishing || activity.isDestroyed || !canShowAdsNow(activity)) return@postDelayed
+                    if (activity.isInPictureInPictureMode) return@postDelayed
+                    val ad = interstitialAd ?: return@postDelayed
+                    interstitialAd = null
+                    midrollShowing = true
+                    midrollWatchMs = 0L
+                    lastInterstitialMs = SystemClock.elapsedRealtime()
+                    pauseAction()
+                    ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                        override fun onAdDismissedFullScreenContent() {
+                            midrollShowing = false
+                            lastTickElapsedMs = SystemClock.elapsedRealtime()
+                            preloadInterstitial(activity.applicationContext)
+                            if (!activity.isFinishing && !activity.isDestroyed) {
+                                ui.post { resumeAction() }
+                            }
+                        }
+                        override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                            midrollShowing = false
+                            lastTickElapsedMs = SystemClock.elapsedRealtime()
+                            preloadInterstitial(activity.applicationContext)
+                            if (!activity.isFinishing && !activity.isDestroyed) {
+                                ui.post { resumeAction() }
+                            }
+                        }
+                    }
+                    try {
+                        ad.show(activity)
+                    } catch (_: Exception) {
+                        midrollShowing = false
+                        preloadInterstitial(activity.applicationContext)
+                        if (!activity.isFinishing && !activity.isDestroyed) resumeAction()
+                    }
+                }, 2500L)
+            }
+        } else {
+            lastTickElapsedMs = 0L
+            if (!midrollShowing && !pauseBannerDismissed) {
+                if (pausedSinceMs == 0L) {
+                    pausedSinceMs = now
+                } else if (now - pausedSinceMs >= 1200L) {
+                    showPauseBanner(activity)
+                }
+            }
+        }
+    }
+
+    private fun showPauseBanner(activity: Activity) {
+        if (!canShowAdsNow(activity) || AdBlockGuard.isBlocked() || midrollShowing) return
+        val existing = pauseBannerWrapRef.get()
+        if (existing != null && existing.parent != null) {
+            if (existing.visibility != View.VISIBLE) {
+                existing.visibility = View.VISIBLE
+                try { pauseAdViewRef.get()?.resume() } catch (_: Exception) {}
+            }
+            return
+        }
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        content.findViewWithTag<View>(PAUSE_TAG)?.let { content.removeView(it) }
+
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+
+        val wrap = FrameLayout(activity).apply {
+            tag = PAUSE_TAG
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xDD0B0F16.toInt())
+                setStroke(dp(1), 0x44FFFFFF)
+            }
+        }
+        val adView = AdView(activity).apply {
+            setAdSize(AdSize.BANNER)
+            adUnitId = MonetizationConfig.ADMOB_BANNER_ID
+            adListener = object : AdListener() {
+                override fun onAdLoaded() { AdBlockGuard.reportAdLoaded() }
+                override fun onAdFailedToLoad(error: LoadAdError) { AdBlockGuard.reportAdFailed(error.code) }
+            }
+        }
+        wrap.addView(adView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+
+        val closeBtn = TextView(activity).apply {
+            text = "✕"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xCC1E293B.toInt())
+            }
+            setOnClickListener {
+                pauseBannerDismissed = true
+                hidePauseBanner()
+            }
+        }
+        wrap.addView(closeBtn, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END))
+
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            topMargin = dp(56)
+        }
+        content.addView(wrap, lp)
+        pauseBannerWrapRef = WeakReference(wrap)
+        pauseAdViewRef = WeakReference(adView)
+        try { adView.loadAd(AdRequest.Builder().build()) } catch (_: Throwable) {}
+    }
+
+    private fun hidePauseBanner() {
+        val wrap = pauseBannerWrapRef.get() ?: return
+        if (wrap.visibility != View.GONE) {
+            wrap.visibility = View.GONE
+            try { pauseAdViewRef.get()?.pause() } catch (_: Exception) {}
+        }
+    }
+
+    private fun destroyPauseBanner() {
+        try {
+            pauseAdViewRef.get()?.destroy()
+            val wrap = pauseBannerWrapRef.get()
+            (wrap?.parent as? ViewGroup)?.removeView(wrap)
+        } catch (_: Exception) {}
+        pauseAdViewRef = WeakReference(null)
+        pauseBannerWrapRef = WeakReference(null)
+    }
+
     fun markVideoExited() {
         exitCount++
         pendingInterstitial = true
+        val watchedLongMovie = currentVideoDurationMs >= MonetizationConfig.LONG_VIDEO_DURATION_MS &&
+            totalWatchMs >= MonetizationConfig.LONG_VIDEO_MIN_WATCH_MS
+        if (watchedLongMovie) {
+            forceLongVideoExitAd = true
+        }
+        lastTickElapsedMs = 0L
+        totalWatchMs = 0L
+        midrollWatchMs = 0L
+        currentVideoDurationMs = 0L
+        midrollCountdownActive = false
+        midrollShowing = false
+        pausedSinceMs = 0L
+        pauseBannerDismissed = false
+        destroyPauseBanner()
     }
 
     fun showPendingInterstitial(activity: Activity) {
         AppSecurity.enforce(activity)
         refreshDock(activity)
-        if (ProManager.isAdFree(activity)) {
+        if (!canShowAdsNow(activity)) {
             pendingInterstitial = false
+            forceLongVideoExitAd = false
             return
         }
         AdBlockGuard.checkAndEnforce(activity)
 
         if (!pendingInterstitial) return
         pendingInterstitial = false
+        val isLongExit = forceLongVideoExitAd
+        forceLongVideoExitAd = false
 
         val now = SystemClock.elapsedRealtime()
-        if (exitCount < MonetizationConfig.INTERSTITIAL_MIN_EXITS) return
-        if (lastInterstitialMs > 0L && now - lastInterstitialMs < MonetizationConfig.INTERSTITIAL_COOLDOWN_MS) return
+        if (isLongExit) {
+            if (lastInterstitialMs > 0L && now - lastInterstitialMs < MonetizationConfig.LONG_VIDEO_EXIT_COOLDOWN_MS) return
+        } else {
+            if (exitCount < MonetizationConfig.INTERSTITIAL_MIN_EXITS) return
+            if (lastInterstitialMs > 0L && now - lastInterstitialMs < MonetizationConfig.INTERSTITIAL_COOLDOWN_MS) return
+        }
         if (AdBlockGuard.isBlocked()) return
 
         val ad = interstitialAd
@@ -227,7 +649,7 @@ object AdManager {
     }
 
     private fun preloadInterstitial(appCtx: Context) {
-        if (loadingInterstitial || interstitialAd != null || ProManager.isAdFree(appCtx)) return
+        if (loadingInterstitial || interstitialAd != null || !canShowAdsNow(appCtx)) return
         loadingInterstitial = true
         try {
             InterstitialAd.load(
@@ -253,7 +675,7 @@ object AdManager {
     }
 
     private fun preloadRewarded(appCtx: Context) {
-        if (loadingRewarded || rewardedAd != null || ProManager.isAdFree(appCtx)) return
+        if (loadingRewarded || rewardedAd != null || !canShowAdsNow(appCtx)) return
         loadingRewarded = true
         try {
             RewardedAd.load(

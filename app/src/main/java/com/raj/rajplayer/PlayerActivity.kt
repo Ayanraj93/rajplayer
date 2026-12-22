@@ -262,6 +262,15 @@ open class PlayerActivity : Activity() {
                 }
             }
             if (audioMode) updateAudioMode()
+            AdManager.onPlayerTick(
+                activity = this@PlayerActivity,
+                isPlaying = Engine.isPlaying(),
+                isAudioMode = audioMode,
+                isPip = isInPictureInPictureMode,
+                videoDurationMs = if (Engine.items.isEmpty()) 0L else (VideoInfo.cached(Engine.cur())?.durMs ?: 0L),
+                pauseAction = { if (Engine.isPlaying()) Engine.toggle(this@PlayerActivity) },
+                resumeAction = { if (!Engine.isPlaying()) Engine.toggle(this@PlayerActivity) }
+            )
             ui.postDelayed(this, if (rate > 2f) 800L else 500L)
         }
     }
