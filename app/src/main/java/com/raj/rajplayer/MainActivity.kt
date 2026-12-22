@@ -2494,16 +2494,67 @@ class MainActivity : Activity() {
             brand.setTypeface(null, Typeface.BOLD)
             brand.setSingleLine(true)
             brand.ellipsize = android.text.TextUtils.TruncateAt.END
-            brandRow.addView(brand, LinearLayout.LayoutParams(0, WC, 1f))
+            brandRow.addView(brand, LinearLayout.LayoutParams(WC, WC))
+
+            if (ProManager.isPaidPro(this)) {
+                val vipBg = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(0xCC0D131F.toInt())
+                    setStroke(dp(1), 0xFFFFD700.toInt())
+                }
+                val vipBadge = TextView(this).apply {
+                    tag = "lp_vip_rgb_badge"
+                    text = "\u2605 VIP"
+                    textSize = 9.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(0xFFFFD700.toInt())
+                    setSingleLine(true)
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = vipBg
+                    setShadowLayer(4f, 0f, 0f, 0xAA000000.toInt())
+                }
+                val vipAnim = android.animation.ValueAnimator.ofArgb(
+                    0xFFFF3B30.toInt(),
+                    0xFFFFB300.toInt(),
+                    0xFF00E676.toInt(),
+                    0xFF00E5FF.toInt(),
+                    0xFF7C4DFF.toInt(),
+                    0xFFFF2E93.toInt(),
+                    0xFFFF3B30.toInt()
+                ).apply {
+                    duration = 2800L
+                    repeatCount = android.animation.ValueAnimator.INFINITE
+                    interpolator = android.view.animation.LinearInterpolator()
+                    addUpdateListener { anim ->
+                        val c = anim.animatedValue as Int
+                        vipBadge.setTextColor(c)
+                        vipBg.setStroke(dp(1), c)
+                    }
+                }
+                vipBadge.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        if (!vipAnim.isStarted) vipAnim.start()
+                    }
+                    override fun onViewDetachedFromWindow(v: View) {
+                        vipAnim.cancel()
+                    }
+                })
+                brandRow.addView(vipBadge, LinearLayout.LayoutParams(WC, WC).apply {
+                    marginStart = dp(6)
+                })
+                if (vipBadge.isAttachedToWindow && !vipAnim.isStarted) vipAnim.start()
+            }
+            brandRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
             // Long-press on Love Player opens Multiple Features menu
             brandRow.setOnLongClickListener {
+                val pt = ProManager.proTag(this)
                 val feats = arrayOf(
                     "Magnet / HTTP / Torrent Stream",
                     "Multiple Share / Select Videos",
-                    "Convert Multiple Videos to Audio",
-                    "Codec Info (HW / SW)",
-                    "Real CPU & Hardware Info"
+                    "Convert Multiple Videos to Audio$pt",
+                    "Codec Info (HW / SW)$pt",
+                    "Real CPU & Hardware Info$pt"
                 )
                 AlertDialog.Builder(this)
                     .setTitle("Love Player Features")
@@ -2517,7 +2568,7 @@ class MainActivity : Activity() {
                                 toast("Select items to Share, Playlist, or Delete")
                                 showHome()
                             }
-                            2 -> {
+                            2 -> ProManager.requirePro(this, "Batch Audio Converter") {
                                 selectMode = true
                                 conversionSelectMode = true
                                 tab = 0
@@ -2528,8 +2579,12 @@ class MainActivity : Activity() {
                                 toast("Select videos to Convert or Share")
                                 showHome()
                             }
-                            3 -> startActivity(Intent(this, CodecInfoActivity::class.java))
-                            4 -> startActivity(Intent(this, CpuInfoActivity::class.java))
+                            3 -> ProManager.requirePro(this, "Codec Info (HW / SW)") {
+                                startActivity(Intent(this, CodecInfoActivity::class.java))
+                            }
+                            4 -> ProManager.requirePro(this, "Real CPU & Hardware Info") {
+                                startActivity(Intent(this, CpuInfoActivity::class.java))
+                            }
                         }
                     }
                     .show()
@@ -3104,7 +3159,7 @@ class MainActivity : Activity() {
         root.addView(label("Animation", 16f, tc))
         root.addView(button("Double-Tap Seek (Left/Right): " + Prefs.doubleTapSeekSec(this) + "s", ac) { doubleTapSeekDialog() })
         toggle(root, "Atomic Animation (app)", Prefs.atomicOn(this), ac) { Prefs.setAtomicOn(this, !Prefs.atomicOn(this)) }
-        toggle(root, "Video Margin Animation", Prefs.videoMarginAnim(this), ac) { Prefs.setVideoMarginAnim(this, !Prefs.videoMarginAnim(this)) }
+        toggle(root, "Video Margin Animation" + ProManager.proTag(this), Prefs.videoMarginAnim(this), ac) { if (Prefs.videoMarginAnim(this)) { Prefs.setVideoMarginAnim(this, false); refreshSettings() } else ProManager.requirePro(this, "Video Margin Animation") { Prefs.setVideoMarginAnim(this, true); refreshSettings() } }
         toggle(root, "RGB Border", Prefs.rgbBorder(this), ac) { Prefs.setRgbBorder(this, !Prefs.rgbBorder(this)) }
         val spTv = label("Animation Speed: " + String.format("%.2fx", Prefs.atomSpeed(this)), 14f, tc)
         root.addView(spTv)

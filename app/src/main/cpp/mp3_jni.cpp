@@ -61,7 +61,7 @@ Java_com_raj_rajplayer_Mp3Native_nativeCreate(
     rc |= lame_set_in_samplerate(state->flags, sampleRate);
     rc |= lame_set_out_samplerate(state->flags, sampleRate);
     rc |= lame_set_brate(state->flags, bitrateKbps);
-    rc |= lame_set_quality(state->flags, 3);
+    rc |= lame_set_quality(state->flags, 7);
     rc |= lame_set_bWriteVbrTag(state->flags, 0);
     if (channels == 1) {
         rc |= lame_set_mode(state->flags, MONO);

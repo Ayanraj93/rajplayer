@@ -146,6 +146,26 @@ object ProManager {
 
     fun isAdFree(ctx: Context): Boolean = status(ctx).isAdFree
 
+    fun proTag(ctx: Context): String = if (isAdFree(ctx)) "" else "  \uD83D\uDD12 PRO"
+
+    fun requirePro(activity: android.app.Activity, featureName: String, onUnlocked: () -> Unit) {
+        AppSecurity.enforce(activity)
+        if (isAdFree(activity)) {
+            onUnlocked()
+            return
+        }
+        android.widget.Toast.makeText(
+            activity,
+            "\uD83D\uDD12 $featureName is a Pro feature \u2014 Upgrade or watch 1 Ad to unlock",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+        PaywallDialog.show(activity) {
+            if (isAdFree(activity)) {
+                onUnlocked()
+            }
+        }
+    }
+
     fun isPaidPro(ctx: Context): Boolean {
         val p = status(ctx).plan
         return p == Plan.MONTHLY || p == Plan.LIFETIME

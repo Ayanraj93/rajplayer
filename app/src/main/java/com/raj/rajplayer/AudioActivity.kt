@@ -338,10 +338,10 @@ class AudioActivity : Activity() {
             midLp.gravity = Gravity.CENTER_VERTICAL
             top.addView(hdr, midLp)
         }
-        val settingsGear = ib("\u2699", 22f, ic) { showStyleCenter() }.also { gearButton = it }
+        val settingsGear = ib("\u2699", 22f, ic) { ProManager.requirePro(this, "Style Center") { showStyleCenter() } }.also { gearButton = it }
         settingsGear.setOnClickListener {
             settingsGearMotion?.tap()
-            showStyleCenter()
+            ProManager.requirePro(this, "Style Center") { showStyleCenter() }
         }
         top.addView(settingsGear)
         top.addView(ib("\u22EF", 24f, ic) { menu() })
@@ -509,7 +509,7 @@ class AudioActivity : Activity() {
             val u = Engine.items.getOrNull(Engine.idx) ?: return@ib
             Hooks.convert(this, listOf(u), listOf(Engine.title), null)
         })
-        actionRow.addView(ib("Style Center", 14f, ic) { showStyleCenter() })
+        actionRow.addView(ib("Style Center", 14f, ic) { ProManager.requirePro(this, "Style Center") { showStyleCenter() } })
         col.addView(actionRow, LinearLayout.LayoutParams(MP, WC))
 
         root.addView(col, FrameLayout.LayoutParams(MP, MP))

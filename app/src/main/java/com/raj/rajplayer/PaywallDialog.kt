@@ -64,7 +64,7 @@ object PaywallDialog {
             gravity = Gravity.CENTER_VERTICAL
         }
         val proChip = TextView(activity).apply {
-            text = "★  PRO MEMBERSHIP"
+            text = "★  VIP PRO MEMBERSHIP"
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(goldLight)
@@ -156,9 +156,9 @@ object PaywallDialog {
         }
         val features = listOf(
             "100% Ad-Free Experience (No Banner, No Popups)",
-            "No Private DNS or Ad-Blocker Warnings",
-            "Full HDR Screen Brightness & Colour Controls",
-            "Priority Updates & Encrypted License Protection"
+            "Unlock HDR Grading, Equalizer, 300% Boost & Style Center",
+            "Unlock Codec Info, Real CPU Info & Batch Audio Convert",
+            "Exclusive Animated RGB \u2605 VIP Badge next to Love Player"
         )
         for ((idx, feat) in features.withIndex()) {
             val row = LinearLayout(activity).apply {

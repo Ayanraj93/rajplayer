@@ -97,11 +97,25 @@ internal object OfflineSubtitleTranslator {
 
     fun refreshPackState(onResult: ((Boolean) -> Unit)? = null) {
         try {
-            val model = TranslateRemoteModel.Builder(TranslateLanguage.HINDI).build()
-            RemoteModelManager.getInstance().isModelDownloaded(model)
-                .addOnSuccessListener { ready ->
-                    hindiPackReady = ready
-                    onResult?.invoke(ready)
+            val mgr = RemoteModelManager.getInstance()
+            val hiModel = TranslateRemoteModel.Builder(TranslateLanguage.HINDI).build()
+            val enModel = TranslateRemoteModel.Builder(TranslateLanguage.ENGLISH).build()
+            mgr.isModelDownloaded(hiModel)
+                .addOnSuccessListener { hiOk ->
+                    if (!hiOk) {
+                        hindiPackReady = false
+                        onResult?.invoke(false)
+                    } else {
+                        mgr.isModelDownloaded(enModel)
+                            .addOnSuccessListener { enOk ->
+                                hindiPackReady = hiOk && enOk
+                                onResult?.invoke(hindiPackReady)
+                            }
+                            .addOnFailureListener {
+                                hindiPackReady = hiOk
+                                onResult?.invoke(hiOk)
+                            }
+                    }
                 }
                 .addOnFailureListener {
                     onResult?.invoke(hindiPackReady)
@@ -117,9 +131,9 @@ internal object OfflineSubtitleTranslator {
         downloading = true
         downloadStartMs = android.os.SystemClock.elapsedRealtime()
         try {
-            val model = TranslateRemoteModel.Builder(TranslateLanguage.HINDI).build()
             val cond = DownloadConditions.Builder().build()
-            RemoteModelManager.getInstance().download(model, cond)
+            clientFor(TranslateLanguage.ENGLISH, TranslateLanguage.HINDI)
+                .downloadModelIfNeeded(cond)
                 .addOnSuccessListener {
                     downloading = false
                     hindiPackReady = true
@@ -196,7 +210,8 @@ internal object OfflineSubtitleTranslator {
         val dst = if (targetLang == "hi") TranslateLanguage.HINDI else TranslateLanguage.ENGLISH
         if (src == dst) return cleanText
         return try {
-            val rawOut = Tasks.await(clientFor(src, dst).translate(cleanText), 4, TimeUnit.SECONDS)
+            val client = clientFor(src, dst)
+            val rawOut = Tasks.await(client.translate(cleanText), 4, TimeUnit.SECONDS)
             val cleaned = sanitizeSubtitle(rawOut ?: "")
             if (isValidTranslation(cleanText, cleaned)) cleaned else null
         } catch (_: Throwable) {

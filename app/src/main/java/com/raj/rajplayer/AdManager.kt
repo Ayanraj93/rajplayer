@@ -356,6 +356,9 @@ object AdManager {
     fun openPaywall(activity: Activity) {
         PaywallDialog.show(activity) {
             refreshDock(activity)
+            if (ProManager.isPaidPro(activity) && activity is MainActivity && !activity.isFinishing) {
+                activity.recreate()
+            }
         }
     }
 

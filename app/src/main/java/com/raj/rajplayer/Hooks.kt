@@ -191,28 +191,74 @@ object Hooks {
         fin: (() -> Unit)?
     ) {
         val cancelled = AtomicBoolean(false)
-        val progress = ProgressDialog(a).apply {
-            setTitle("Converting video to $format")
-            setMessage("Preparing conversion...")
-            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+        val hidden = AtomicBoolean(false)
+        val appCtx = a.applicationContext
+
+        val d = a.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+
+        val box = android.widget.LinearLayout(a).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(10))
+        }
+        val msgTv = android.widget.TextView(a).apply {
+            text = "Preparing Ultra-Fast $format conversion..."
+            textSize = 13.5f
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(0, 0, 0, dp(12))
+        }
+        val bar = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = uris.size * 1000
             progress = 0
-            setCancelable(true)
-            setOnCancelListener { cancelled.set(true) }
-            show()
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF00E676.toInt())
         }
+        val pctTv = android.widget.TextView(a).apply {
+            text = "0%  \u2022  Tap Hide to run in background"
+            textSize = 11.5f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, dp(8), 0, 0)
+        }
+        box.addView(msgTv)
+        box.addView(bar, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(pctTv)
+
+        val dlg = AlertDialog.Builder(a)
+            .setTitle("Converting to $format")
+            .setView(box)
+            .setCancelable(true)
+            .setPositiveButton("Hide (Background)") { dialog, _ ->
+                hidden.set(true)
+                dialog.dismiss()
+                Toast.makeText(appCtx, "Converting in background... we'll notify when done.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel") { dialog, _ ->
+                cancelled.set(true)
+                dialog.dismiss()
+                Toast.makeText(appCtx, "Cancelling conversion...", Toast.LENGTH_SHORT).show()
+            }
+            .create()
+        dlg.setOnCancelListener {
+            hidden.set(true)
+            Toast.makeText(appCtx, "Converting in background...", Toast.LENGTH_SHORT).show()
+        }
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xF2101622.toInt()))
 
         conversionExecutor.execute {
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE) } catch (_: Throwable) {}
             var success = 0
             val errors = ArrayList<String>()
             for (index in uris.indices) {
                 if (cancelled.get()) break
                 val name = names.getOrNull(index) ?: "video_${index + 1}"
                 var lastFileProgress = -1
-                a.runOnUiThread {
-                    if (progress.isShowing) {
-                        progress.progress = index * 1000
-                        progress.setMessage("Converting ${index + 1}/${uris.size} to $format\n$name")
+                if (!hidden.get()) {
+                    a.runOnUiThread {
+                        if (dlg.isShowing) {
+                            bar.progress = index * 1000
+                            msgTv.text = "Converting ${index + 1}/${uris.size} to $format\n$name"
+                            pctTv.text = "0%  \u2022  Ultra-Fast engine"
+                        }
                     }
                 }
 
@@ -220,14 +266,14 @@ object Hooks {
                     val safePercent = percent.coerceIn(0, 99)
                     if (safePercent != lastFileProgress) {
                         lastFileProgress = safePercent
-                        val overallProgress = index * 1000 + safePercent * 10
-                        a.runOnUiThread {
-                            if (progress.isShowing) {
-                                progress.progress = overallProgress
-                                progress.setMessage(
-                                    "Converting ${index + 1}/${uris.size} to $format " +
-                                        "• ${safePercent}%\n$name"
-                                )
+                        if (!hidden.get()) {
+                            val overallProgress = index * 1000 + safePercent * 10
+                            a.runOnUiThread {
+                                if (dlg.isShowing) {
+                                    bar.progress = overallProgress
+                                    msgTv.text = "Converting ${index + 1}/${uris.size} to $format\n$name"
+                                    pctTv.text = "${safePercent}%  \u2022  Tap Hide to run in background"
+                                }
                             }
                         }
                     }
@@ -235,23 +281,26 @@ object Hooks {
 
                 try {
                     val temp = if (format == "M4A") {
-                        encodeVideoAudioToM4a(a, uris[index], cancelled, onFileProgress)
+                        encodeVideoAudioToM4a(appCtx, uris[index], cancelled, onFileProgress)
                     } else {
-                        encodeVideoAudioToMp3(a, uris[index], cancelled, onFileProgress)
+                        encodeVideoAudioToMp3(appCtx, uris[index], cancelled, onFileProgress)
                     }
                     try {
                         if (!cancelled.get()) {
-                            if (format == "M4A") publishM4a(a, temp, name)
-                            else publishMp3(a, temp, name)
+                            if (format == "M4A") publishM4a(appCtx, temp, name)
+                            else publishMp3(appCtx, temp, name)
                         }
                     } finally {
                         temp.delete()
                     }
                     if (cancelled.get()) break
                     success++
-                    a.runOnUiThread {
-                        if (progress.isShowing) {
-                            progress.progress = (index + 1) * 1000
+                    if (!hidden.get()) {
+                        a.runOnUiThread {
+                            if (dlg.isShowing) {
+                                bar.progress = (index + 1) * 1000
+                                pctTv.text = "100%  \u2022  Done"
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -262,19 +311,22 @@ object Hooks {
             }
 
             a.runOnUiThread {
-                if (progress.isShowing) progress.dismiss()
+                try { if (dlg.isShowing) dlg.dismiss() } catch (_: Exception) {}
                 val message = buildString {
                     append("Converted: $success/${uris.size} $format")
                     if (cancelled.get()) append("\nCancelled")
                     if (errors.isNotEmpty()) {
-                        append("\nFailed: ${errors.size}")
-                        append("\n")
+                        append("\nFailed: ${errors.size}\n")
                         append(errors.take(3).joinToString("\n"))
                     }
                 }
-                if (!a.isFinishing && !a.isDestroyed) {
+                if (hidden.get() || a.isFinishing || a.isDestroyed) {
+                    val toastMsg = if (cancelled.get()) "Conversion cancelled ($success/${uris.size} saved)"
+                    else "Converted $success/${uris.size} $format (Saved in Music/RajPlayer)"
+                    Toast.makeText(appCtx, toastMsg, Toast.LENGTH_LONG).show()
+                } else {
                     AlertDialog.Builder(a)
-                        .setTitle("Conversion finished")
+                        .setTitle(if (cancelled.get()) "Conversion cancelled" else "Conversion finished")
                         .setMessage(message)
                         .setPositiveButton("OK", null)
                         .show()
@@ -367,12 +419,39 @@ object Hooks {
             val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 inputFormat.getLong(MediaFormat.KEY_DURATION)
             } else -1L
+
+            if (inputMime.equals("audio/mpeg", ignoreCase = true)) {
+                val copyBuf = ByteBuffer.allocate(256 * 1024)
+                val arr = ByteArray(256 * 1024)
+                BufferedOutputStream(FileOutputStream(temp), 262144).use { output ->
+                    var wroteAny = false
+                    while (true) {
+                        if (cancelled.get()) throw InterruptedException("Conversion cancelled")
+                        copyBuf.clear()
+                        val size = extractor.readSampleData(copyBuf, 0)
+                        if (size < 0) break
+                        val ts = extractor.sampleTime
+                        copyBuf.position(0)
+                        copyBuf.get(arr, 0, size)
+                        output.write(arr, 0, size)
+                        wroteAny = true
+                        extractor.advance()
+                        reportConversionProgress(onProgress, ts, durationUs)
+                    }
+                    if (!wroteAny) throw IllegalArgumentException("Empty MP3 audio track")
+                    output.flush()
+                    onProgress(100)
+                }
+                completed = true
+                return temp
+            }
+
             inputFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             decoder = MediaCodec.createDecoderByType(inputMime)
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            BufferedOutputStream(FileOutputStream(temp), 65536).use { output ->
+            BufferedOutputStream(FileOutputStream(temp), 262144).use { output ->
                 val info = MediaCodec.BufferInfo()
                 var inputEos = false
                 var outputEos = false
@@ -380,9 +459,23 @@ object Hooks {
                 var srcChannels = 2
                 var dstChannels = 2
                 var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
-                var pcmBuffer = ShortArray(0)
+
+                val batchCap = 65536
+                var batchBuf = ShortArray(batchCap)
+                var batchLen = 0
+
+                fun flushBatch() {
+                    if (batchLen <= 0 || lameHandle == 0L) return
+                    val spc = batchLen / dstChannels
+                    if (spc > 0) {
+                        val encoded = Mp3Native.nativeEncode(lameHandle, batchBuf, spc)
+                        if (encoded.isNotEmpty()) output.write(encoded)
+                    }
+                    batchLen = 0
+                }
 
                 fun initLameFromFormat(decoded: MediaFormat) {
+                    flushBatch()
                     val sampleRate = decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     srcChannels = decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     dstChannels = srcChannels.coerceIn(1, 2)
@@ -397,7 +490,7 @@ object Hooks {
                         sampleRate < 16000 -> 64
                         sampleRate < 24000 -> 96
                         sampleRate < 32000 -> 128
-                        else -> 192
+                        else -> 160
                     }
                     if (lameHandle != 0L) {
                         try { Mp3Native.nativeClose(lameHandle) } catch (_: Exception) {}
@@ -412,10 +505,15 @@ object Hooks {
 
                 while (!outputEos) {
                     if (cancelled.get()) throw InterruptedException("Conversion cancelled")
+                    var didWork = false
 
                     if (!inputEos) {
-                        val inputIndex = decoder.dequeueInputBuffer(1_000)
-                        if (inputIndex >= 0) {
+                        var fed = 0
+                        while (fed < 8 && !inputEos) {
+                            val inputIndex = decoder.dequeueInputBuffer(0)
+                            if (inputIndex < 0) break
+                            didWork = true
+                            fed++
                             val inputBuffer = decoder.getInputBuffer(inputIndex)
                                 ?: throw IllegalStateException("Decoder input buffer unavailable")
                             inputBuffer.clear()
@@ -437,12 +535,14 @@ object Hooks {
                         }
                     }
 
-                    val outputIndex = decoder.dequeueOutputBuffer(info, 1_000)
-                    when {
-                        outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    while (!outputEos) {
+                        val timeout = if (didWork) 0L else 1_500L
+                        val outputIndex = decoder.dequeueOutputBuffer(info, timeout)
+                        if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) break
+                        didWork = true
+                        if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             initLameFromFormat(decoder.outputFormat)
-                        }
-                        outputIndex >= 0 -> {
+                        } else if (outputIndex >= 0) {
                             val buffer = decoder.getOutputBuffer(outputIndex)
                             if (info.size > 0 && buffer != null &&
                                 (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
@@ -450,19 +550,32 @@ object Hooks {
                                 if (!outputFormatReady || lameHandle == 0L) {
                                     initLameFromFormat(decoder.outputFormat)
                                 }
-                                val bytes = extractPcm16Bytes(
-                                    buffer, info.offset, info.size,
-                                    srcChannels, dstChannels, pcmEncoding
-                                )
-                                val shortCount = bytes.size / 2
-                                if (pcmBuffer.size < shortCount) {
-                                    pcmBuffer = ShortArray(shortCount)
-                                }
-                                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcmBuffer, 0, shortCount)
-                                val samplesPerChannel = shortCount / dstChannels
-                                if (samplesPerChannel > 0) {
-                                    val encoded = Mp3Native.nativeEncode(lameHandle, pcmBuffer, samplesPerChannel)
-                                    if (encoded.isNotEmpty()) output.write(encoded)
+                                if (pcmEncoding == AudioFormat.ENCODING_PCM_16BIT && srcChannels == dstChannels) {
+                                    buffer.position(info.offset)
+                                    buffer.limit(info.offset + info.size)
+                                    buffer.order(ByteOrder.LITTLE_ENDIAN)
+                                    val sb = buffer.asShortBuffer()
+                                    val sc = sb.remaining()
+                                    if (batchLen + sc > batchBuf.size) {
+                                        flushBatch()
+                                        if (sc > batchBuf.size) batchBuf = ShortArray(sc)
+                                    }
+                                    sb.get(batchBuf, batchLen, sc)
+                                    batchLen += sc
+                                    if (batchLen >= 49152) flushBatch()
+                                } else {
+                                    val bytes = extractPcm16Bytes(
+                                        buffer, info.offset, info.size,
+                                        srcChannels, dstChannels, pcmEncoding
+                                    )
+                                    val sc = bytes.size / 2
+                                    if (batchLen + sc > batchBuf.size) {
+                                        flushBatch()
+                                        if (sc > batchBuf.size) batchBuf = ShortArray(sc)
+                                    }
+                                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(batchBuf, batchLen, sc)
+                                    batchLen += sc
+                                    if (batchLen >= 49152) flushBatch()
                                 }
                             }
                             outputEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -471,6 +584,7 @@ object Hooks {
                     }
                 }
 
+                flushBatch()
                 if (!outputFormatReady || lameHandle == 0L) {
                     throw IllegalArgumentException("No decodable audio samples found")
                 }

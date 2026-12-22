@@ -818,18 +818,19 @@ open class PlayerActivity : Activity() {
     }
 
     private fun showAudioModeMenu() {
-        val opts = arrayOf("Playback Speed", "Equalizer", "Audio Boost", "Sleep Timer", "Queue", "Convert to Audio", "Style Center")
+        val pt = ProManager.proTag(this)
+        val opts = arrayOf("Playback Speed", "Equalizer$pt", "Audio Boost$pt", "Sleep Timer", "Queue", "Convert to Audio", "Style Center$pt")
         AlertDialog.Builder(this)
             .setTitle("Audio Options")
             .setItems(opts) { _, which ->
                 when (which) {
                     0 -> openSpeed()
-                    1 -> Dialogs.eq(this)
-                    2 -> Dialogs.boost(this)
+                    1 -> ProManager.requirePro(this, "Equalizer") { Dialogs.eq(this) }
+                    2 -> ProManager.requirePro(this, "Audio Boost (300%)") { Dialogs.boost(this) }
                     3 -> Dialogs.sleep(this)
                     4 -> showAudioQueue()
                     5 -> Hooks.convert(this, listOf(Engine.cur()), listOf(Engine.title), null)
-                    6 -> showStyleCenter()
+                    6 -> ProManager.requirePro(this, "Style Center") { showStyleCenter() }
                 }
             }
             .show()
@@ -863,6 +864,10 @@ open class PlayerActivity : Activity() {
     }
 
     private fun openGrade() {
+        ProManager.requirePro(this, "HDR & Colour Grading") { openGradeUnlocked() }
+    }
+
+    private fun openGradeUnlocked() {
         val inf = if (Engine.items.isEmpty()) null else VideoInfo.cached(Engine.cur())
         val hdr = inf?.hdr ?: "SDR"
         val note = "Video: " + hdr + "   |   Display HDR: " +
@@ -1079,10 +1084,10 @@ open class PlayerActivity : Activity() {
         val opts = arrayOf(
             "Speed (ruler)  " + rateLabel(rate),
             "Smart auto-fix: " + onOff(Tuning.autoFix(this)),
-            "Equalizer Presets",
-            "Audio Boost (up to 300%)",
+            "Equalizer Presets" + ProManager.proTag(this),
+            "Audio Boost (up to 300%)" + ProManager.proTag(this),
             "Sleep Timer",
-            "HDR & Colour Grading",
+            "HDR & Colour Grading" + ProManager.proTag(this),
             "Audio Sync (delay)",
             "Video Info",
             "Load External Subtitle",
@@ -1092,7 +1097,7 @@ open class PlayerActivity : Activity() {
             "Background Audio: " + onOff(Engine.bgAudio),
             "Picture-in-Picture",
             "Convert to Audio (MP3, M4A...)",
-            "Margin Animation: " + onOff(Prefs.videoMarginAnim(this)),
+            "Margin Animation: " + onOff(Prefs.videoMarginAnim(this)) + ProManager.proTag(this),
             "Auto-rotate to match video: " + onOff(Prefs.autoOrient(this)),
             "Allow Background (Battery)"
         )
@@ -1105,8 +1110,8 @@ open class PlayerActivity : Activity() {
                     2 -> {
                         Tuning.setAutoFix(this@PlayerActivity, !Tuning.autoFix(this@PlayerActivity))
                     }
-                    3 -> Dialogs.eq(this@PlayerActivity)
-                    4 -> Dialogs.boost(this@PlayerActivity)
+                    3 -> ProManager.requirePro(this@PlayerActivity, "Equalizer Presets") { Dialogs.eq(this@PlayerActivity) }
+                    4 -> ProManager.requirePro(this@PlayerActivity, "Audio Boost (300%)") { Dialogs.boost(this@PlayerActivity) }
                     5 -> Dialogs.sleep(this@PlayerActivity)
                     6 -> openGrade()
                     7 -> audioSyncDialog()
@@ -1122,7 +1127,7 @@ open class PlayerActivity : Activity() {
                     }
                     14 -> enterPip()
                     15 -> Hooks.convert(this@PlayerActivity, listOf(Engine.cur()), listOf(Engine.title), null)
-                    16 -> toggleMargin()
+                    16 -> if (Prefs.videoMarginAnim(this@PlayerActivity)) toggleMargin() else ProManager.requirePro(this@PlayerActivity, "Margin Animation") { toggleMargin() }
                     17 -> {
                         Prefs.setAutoOrient(this@PlayerActivity, !Prefs.autoOrient(this@PlayerActivity))
                         if (Prefs.autoOrient(this@PlayerActivity)) Orient.setFor(this@PlayerActivity, Engine.cur()) { videoPortrait = it }
@@ -2010,7 +2015,7 @@ open class PlayerActivity : Activity() {
         audioTop.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val settingsGear = aib("\u2699", 22f, aIc) {
             audioGearMotion?.tap()
-            showStyleCenter()
+            ProManager.requirePro(this, "Style Center") { showStyleCenter() }
         }
         audioSettingsGear = settingsGear
         audioTop.addView(settingsGear)
@@ -2179,7 +2184,7 @@ open class PlayerActivity : Activity() {
         audioModeSpeedBtn = aSpeed
         exRowAudio.addView(aSpeed)
         exRowAudio.addView(aib("EQ", 14f, aIc) { Dialogs.eq(this) })
-        exRowAudio.addView(aib("Boost", 14f, aIc) { Dialogs.boost(this) })
+        exRowAudio.addView(aib("Boost", 14f, aIc) { ProManager.requirePro(this, "Audio Boost (300%)") { Dialogs.boost(this) } })
         exRowAudio.addView(aib("Sleep", 14f, aIc) { Dialogs.sleep(this) })
         exRowAudio.addView(aib("Queue", 14f, aIc) { showAudioQueue() })
         audioCol.addView(exRowAudio, LinearLayout.LayoutParams(MP, WC))
@@ -2191,7 +2196,7 @@ open class PlayerActivity : Activity() {
         featureRow.addView(aib("Convert to Audio", 14f, aIc) {
             Hooks.convert(this, listOf(Engine.cur()), listOf(Engine.title), null)
         })
-        featureRow.addView(aib("Style Center", 14f, aIc) { showStyleCenter() })
+        featureRow.addView(aib("Style Center", 14f, aIc) { ProManager.requirePro(this, "Style Center") { showStyleCenter() } })
         audioCol.addView(featureRow, LinearLayout.LayoutParams(MP, WC))
 
         audioScroll.addView(audioCol, FrameLayout.LayoutParams(MP, WC))

@@ -99,6 +99,24 @@ object CaptionController {
     @Volatile
     private var overlayRef: WeakReference<TextView>? = null
     @Volatile
+    private var attachedPlayerRef: WeakReference<ExoPlayer>? = null
+
+    private val exoCueListener = object : androidx.media3.common.Player.Listener {
+        override fun onCues(cueGroup: CueGroup) {
+            this@CaptionController.onCues(cueGroup)
+        }
+    }
+
+    private fun ensureCueListener(player: ExoPlayer?) {
+        val p = player ?: try { Engine.mp?.player } catch (_: Throwable) { null } ?: return
+        if (attachedPlayerRef?.get() === p) return
+        try { attachedPlayerRef?.get()?.removeListener(exoCueListener) } catch (_: Throwable) {}
+        attachedPlayerRef = WeakReference(p)
+        mainHandler.post {
+            try { p.addListener(exoCueListener) } catch (_: Throwable) {}
+        }
+    }
+    @Volatile
     private var lastCueText: String = ""
     @Volatile
     private var externalCues: List<SubCue> = emptyList()
@@ -161,6 +179,7 @@ object CaptionController {
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
     fun bindView(tv: TextView) {
+        ensureCueListener(null)
         overlayRef = WeakReference(tv)
         renderCurrentText()
         notifyActiveChanged()
@@ -185,6 +204,7 @@ object CaptionController {
     }
 
     fun resetToDefaultOff(player: ExoPlayer?) {
+        ensureCueListener(player)
         stopLiveAi()
         mainHandler.removeCallbacks(externalTick)
         mainHandler.removeCallbacks(idleClearRun)
@@ -370,6 +390,7 @@ object CaptionController {
             } else {
                 tv.text = lastCueText
                 tv.visibility = View.VISIBLE
+                tv.bringToFront()
             }
         }
     }
@@ -506,6 +527,7 @@ object CaptionController {
         mainHandler.post(tickRun)
 
         OfflineSubtitleTranslator.downloadHindiPack { ok, msg ->
+            if (ok) mainHandler.post { onOfflinePackActivated(activity) }
             mainHandler.post {
                 timerAlive = false
                 try { pDlg?.dismiss() } catch (_: Throwable) {}
@@ -519,6 +541,49 @@ object CaptionController {
                     0xFFFACC15.toInt()
                 )
             }
+        }
+    }
+
+    private fun onOfflinePackActivated(activity: Activity) {
+        val player = try { Engine.mp?.player } catch (_: Throwable) { null }
+        ensureCueListener(player)
+        if (translateMode == TranslateMode.OFF) {
+            translateMode = TranslateMode.ONLY_HI
+            translationCache.clear()
+        }
+        if (sourceMode == SourceMode.NONE) {
+            val embedded = listEmbeddedTracks(player)
+            if (embedded.isNotEmpty()) {
+                val (gi, ti, label) = embedded[0]
+                selectEmbeddedTrack(activity, player, gi, ti, label)
+                android.widget.Toast.makeText(activity, "Offline Hindi Captions ON ($label)", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (externalCues.isNotEmpty()) {
+                activateExternal(activity, player, externalName, externalCues)
+                android.widget.Toast.makeText(activity, "Offline Hindi Captions ON", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            PlaybackErrorUi.show(
+                activity,
+                "Offline Hindi Pack Ready \u2713",
+                "Is video mein built-in subtitle track nahi hai.\n'Import Subtitle (.srt/.vtt/.ass)' se subtitle load karein \u2014 turant offline Hindi dikhega.",
+                0xFF00E676.toInt(),
+                0xFFFFD54F.toInt()
+            )
+        } else {
+            val cur = lastCueText
+            lastCueText = ""
+            if (sourceMode == SourceMode.EXTERNAL) {
+                val pos = try { Engine.mp?.getTime() ?: -1L } catch (_: Throwable) { -1L }
+                if (pos >= 0L) {
+                    val raw = findCueAt(pos)?.text ?: ""
+                    if (raw.isNotEmpty()) updateDisplayForRawText(raw)
+                }
+            } else if (cur.isNotEmpty()) {
+                updateDisplayForRawText(cur)
+            }
+            android.widget.Toast.makeText(activity, "Offline Hindi Translate ON", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -551,6 +616,8 @@ object CaptionController {
 
     // ================= MAIN CC DIALOG =================
     fun openDialog(activity: Activity, player: ExoPlayer?) {
+        ensureCueListener(player)
+        OfflineSubtitleTranslator.refreshPackState()
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
 
@@ -588,67 +655,6 @@ object CaptionController {
         header.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(closeTv)
         card.addView(header)
-
-        // ON / OFF Toggle Row
-        val onNow = isActive()
-        val toggleRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (onNow) "#143326" else "#1A2236"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor(if (onNow) "#00E676" else "#334155"))
-            }
-            setOnClickListener {
-                if (isActive()) {
-                    turnOffKeepingLast(player)
-                    PlaybackErrorUi.show(
-                        activity,
-                        "Captions: OFF",
-                        "\u0915\u0948\u092A\u094D\u0936\u0928 \u092C\u0902\u0926 \u0939\u0948",
-                        0xFF38BDF8.toInt(),
-                        0xFFFACC15.toInt()
-                    )
-                    dlg?.dismiss()
-                } else {
-                    val resumed = tryResumeLastSource(activity, player)
-                    dlg?.dismiss()
-                    if (!resumed) {
-                        openImportPicker(activity)
-                    }
-                }
-            }
-        }
-        val toggleLeft = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        toggleLeft.addView(TextView(activity).apply {
-            text = if (onNow) "Captions: ON" else "Captions: OFF (None)"
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (onNow) "#00E676" else "#E6EEFF"))
-        })
-        toggleLeft.addView(TextView(activity).apply {
-            text = if (onNow) "Active: ${activeSourceSubtitle()}  \u2022  Tap to turn OFF" else "Tap to turn ON / Import subtitle"
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-        })
-        val pillTv = TextView(activity).apply {
-            text = if (onNow) "ON" else "OFF"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (onNow) "#061612" else "#E2E8F0"))
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (onNow) "#00E676" else "#334155"))
-                cornerRadius = dp(16).toFloat()
-            }
-        }
-        toggleRow.addView(toggleLeft, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        toggleRow.addView(pillTv)
-        card.addView(toggleRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(10) })
 
         val listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 
@@ -696,40 +702,45 @@ object CaptionController {
             ).apply { bottomMargin = dp(7) })
         }
 
-        // 1. None
+        // 1. Off (None)
         addMenuButton(
-            "None",
-            "Keep captions off",
+            "Off (None)",
+            if (isActive()) "Active: ${activeSourceSubtitle()}  \u2022  Tap to turn off" else "Captions are off",
             "#38BDF8",
             selected = sourceMode == SourceMode.NONE
         ) {
             turnOffKeepingLast(player)
-            PlaybackErrorUi.show(activity, "Captions: None", "\u0915\u0948\u092A\u094D\u0936\u0928 \u092C\u0902\u0926 \u0939\u0948", 0xFF38BDF8.toInt(), 0xFFFACC15.toInt())
+            PlaybackErrorUi.show(activity, "Captions: OFF", "\u0915\u0948\u092A\u094D\u0936\u0928 \u092C\u0902\u0926 \u0939\u0948", 0xFF38BDF8.toInt(), 0xFFFACC15.toInt())
         }
 
-        // 2. Import Caption (Manual)
+        // 2. Built-in Embedded Subtitle Tracks (if video has any)
+        val embedded = listEmbeddedTracks(player)
+        for ((gi, ti, label) in embedded) {
+            val isSel = sourceMode == SourceMode.EMBEDDED && lastEmbeddedGroup == gi && lastEmbeddedTrack == ti
+            addMenuButton(
+                "Video Subtitle: $label",
+                "Built-in subtitle track",
+                "#A78BFA",
+                selected = isSel
+            ) {
+                selectEmbeddedTrack(activity, player, gi, ti, label)
+            }
+        }
+
+        // 3. Import Subtitle File (.srt / .vtt / .ass / .zip)
         addMenuButton(
-            "Import Caption",
+            "Import Subtitle",
             if (externalName.isNotEmpty() && sourceMode == SourceMode.EXTERNAL) "Loaded: $externalName"
-            else "Load .srt, .vtt, .ass, .ssa or .zip from storage",
+            else "Load .srt, .vtt, .ass or .zip from storage",
             "#00E676",
             selected = sourceMode == SourceMode.EXTERNAL
         ) {
             openImportPicker(activity)
         }
 
-        // 3. Online Subtitle
+        // 4. Subtitle Translation (Offline ML Kit + auto-fallback)
         addMenuButton(
-            "Online Subtitle",
-            "opensubtitles.com (API) \u2022 subtitles.com \u2022 caption.com",
-            "#00E5FF"
-        ) {
-            openOnlineSubtitleDialog(activity, player)
-        }
-
-        // 4. AI Caption Translate (Bilingual / Translated)
-        addMenuButton(
-            "AI Caption Translate",
+            "Translate Subtitles",
             "Mode: ${translateMode.label}",
             "#FFD54F",
             selected = translateMode != TranslateMode.OFF
@@ -737,14 +748,14 @@ object CaptionController {
             openTranslateDialog(activity)
         }
 
-        // 4b. Dedicated Offline Hindi Pack button on main CC menu
+        // 5. Offline Hindi Pack (ML Kit)
         val offSub = when {
             OfflineSubtitleTranslator.downloading ->
-                "Downloading (~30 MB)... ${fmtElapsedMs(OfflineSubtitleTranslator.downloadStartMs)} • Tap to view"
+                "Downloading (~30 MB)... ${fmtElapsedMs(OfflineSubtitleTranslator.downloadStartMs)} \u2022 Tap to view"
             OfflineSubtitleTranslator.hindiPackReady ->
-                "Ready ✓ (Instant Offline) • Tap to manage/delete"
+                "Ready \u2713 (Offline Hindi Translate) \u2022 Tap to use / manage"
             else ->
-                "~30 MB on-demand • Tap to download for offline translate"
+                "~30 MB one-time download for offline Hindi subtitles"
         }
         val offAccent = when {
             OfflineSubtitleTranslator.downloading -> "#FFD54F"
@@ -757,32 +768,12 @@ object CaptionController {
             offAccent,
             selected = OfflineSubtitleTranslator.hindiPackReady || OfflineSubtitleTranslator.downloading
         ) {
-            handleOfflinePackTap(activity)
-        }
-        OfflineSubtitleTranslator.refreshPackState()
-
-        // 5. Live AI Caption (Bluetooth OK)
-        addMenuButton(
-            "Live AI Caption (Bluetooth OK)",
-            if (sourceMode == SourceMode.LIVE_AI) "Running: ${liveAiLang.label}"
-            else "High-accuracy AI speech caption via internal audio",
-            "#FF6EC7",
-            selected = sourceMode == SourceMode.LIVE_AI
-        ) {
-            openLiveAiDialog(activity, player)
-        }
-
-        // 6. Embedded tracks (if any exist in video)
-        val embedded = listEmbeddedTracks(player)
-        for ((gi, ti, label) in embedded) {
-            val isSel = sourceMode == SourceMode.EMBEDDED && lastEmbeddedGroup == gi && lastEmbeddedTrack == ti
-            addMenuButton(
-                "Embedded: $label",
-                "Built-in video subtitle track",
-                "#A78BFA",
-                selected = isSel
+            if (OfflineSubtitleTranslator.hindiPackReady && !OfflineSubtitleTranslator.downloading &&
+                (sourceMode == SourceMode.NONE || translateMode == TranslateMode.OFF)
             ) {
-                selectEmbeddedTrack(activity, player, gi, ti, label)
+                onOfflinePackActivated(activity)
+            } else {
+                handleOfflinePackTap(activity)
             }
         }
 
@@ -837,6 +828,7 @@ object CaptionController {
     }
 
     private fun selectEmbeddedTrack(activity: Activity, player: ExoPlayer?, gi: Int, ti: Int, label: String) {
+        ensureCueListener(player)
         if (player == null) return
         try {
             stopLiveAi()
