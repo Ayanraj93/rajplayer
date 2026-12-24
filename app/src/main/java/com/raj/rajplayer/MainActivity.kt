@@ -2551,8 +2551,50 @@ class MainActivity : Activity() {
             }
             brandRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
+            val brandOutlineBg = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0x00000000)
+                setStroke(dp(1), 0x00000000)
+            }
+            brandRow.setPadding(dp(4), dp(3), dp(8), dp(3))
+            brandRow.background = brandOutlineBg
+            var brandFxAnim: android.animation.ValueAnimator? = null
+            fun playBrandOutlineAnim(glow: Boolean) {
+                brandFxAnim?.cancel()
+                val baseColor = ac
+                val r = android.graphics.Color.red(baseColor)
+                val g = android.graphics.Color.green(baseColor)
+                val b = android.graphics.Color.blue(baseColor)
+                val strokeW = if (glow) dp(2) else dp(1).coerceAtLeast(2)
+                val dur = if (glow) 650L else 420L
+                val peakScale = if (glow) 1.035f else 1.02f
+                brandRow.animate().cancel()
+                brandRow.animate()
+                    .scaleX(peakScale).scaleY(peakScale)
+                    .setDuration(120L)
+                    .withEndAction {
+                        brandRow.animate().scaleX(1f).scaleY(1f).setDuration(220L).start()
+                    }
+                    .start()
+                brandFxAnim = android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
+                    duration = dur
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { va ->
+                        val t = va.animatedValue as Float
+                        val sAlpha = (t * 255).toInt().coerceIn(0, 255)
+                        val fAlpha = if (glow) (t * 78).toInt().coerceIn(0, 255) else (t * 22).toInt().coerceIn(0, 255)
+                        brandOutlineBg.setStroke(strokeW, android.graphics.Color.argb(sAlpha, r, g, b))
+                        brandOutlineBg.setColor(android.graphics.Color.argb(fAlpha, r, g, b))
+                        brandRow.elevation = if (glow) dp(6) * t else 0f
+                        brand.setShadowLayer(if (glow) 18f * t else 0f, 0f, 0f, android.graphics.Color.argb(sAlpha, r, g, b))
+                    }
+                    start()
+                }
+            }
+
             // Long-press on Love Player opens Multiple Features menu
             brandRow.setOnLongClickListener {
+                playBrandOutlineAnim(glow = true)
                 val pt = ProManager.proTag(this)
                 val feats = arrayOf(
                     "Magnet / HTTP / Torrent Stream",
@@ -2596,7 +2638,17 @@ class MainActivity : Activity() {
                 true
             }
             brandRow.isClickable = true
-            brandRow.setOnClickListener { openLatestMedia() }
+            var lastBrandTapMs = 0L
+            brandRow.setOnClickListener {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastBrandTapMs <= 360L) {
+                    lastBrandTapMs = 0L
+                    playBrandOutlineAnim(glow = false)
+                    brandRow.postDelayed({ openLatestMedia() }, 180L)
+                } else {
+                    lastBrandTapMs = now
+                }
+            }
             head.addView(brandRow, LinearLayout.LayoutParams(0, WC, 1f))
             head.addView(searchLensIconView(if (searchOn) ac else ic, 22, 10, 8) {
                 searchOn = !searchOn
