@@ -1659,7 +1659,12 @@ class MainActivity : Activity() {
     }
 
     private fun selectAll() {
-        for (v in shown) selected.add(v.uri.toString())
+        val allShownSelected = shown.isNotEmpty() && shown.all { selected.contains(it.uri.toString()) }
+        if (allShownSelected) {
+            for (v in shown) selected.remove(v.uri.toString())
+        } else {
+            for (v in shown) selected.add(v.uri.toString())
+        }
         updateSelCount()
     }
 
@@ -2852,6 +2857,7 @@ class MainActivity : Activity() {
         // Selection gesture: left strip + one finger selects rows while dragging.
         // Right side remains native one-finger scroll; two-finger scroll is untouched.
         var dragSelecting = false
+        var dragTargetSelect = true
         var lastDragPosition = ListView.INVALID_POSITION
         lv.setOnTouchListener { view, event ->
             if (!selectMode || event.pointerCount != 1) {
@@ -2867,12 +2873,15 @@ class MainActivity : Activity() {
                             false
                         } else {
                             dragSelecting = true
+                            dragTargetSelect = true
                             lastDragPosition = ListView.INVALID_POSITION
                             val pos = lv.pointToPosition(event.x.toInt(), event.y.toInt())
                             if (pos != ListView.INVALID_POSITION) {
                                 val item = items.getOrNull(pos)
                                 if (item != null && !item.tag.startsWith("F:") && item.uri != null) {
-                                    selected.add(item.uri.toString())
+                                    val key = item.uri.toString()
+                                    dragTargetSelect = !selected.contains(key)
+                                    if (dragTargetSelect) selected.add(key) else selected.remove(key)
                                     lastDragPosition = pos
                                     updateSelCount()
                                 }
@@ -2886,7 +2895,8 @@ class MainActivity : Activity() {
                             if (pos != ListView.INVALID_POSITION && pos != lastDragPosition) {
                                 val item = items.getOrNull(pos)
                                 if (item != null && !item.tag.startsWith("F:") && item.uri != null) {
-                                    selected.add(item.uri.toString())
+                                    val key = item.uri.toString()
+                                    if (dragTargetSelect) selected.add(key) else selected.remove(key)
                                     lastDragPosition = pos
                                     updateSelCount()
                                 }

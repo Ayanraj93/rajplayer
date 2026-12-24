@@ -85,9 +85,13 @@ class MediaPlayer(val player: ExoPlayer) {
     fun setTime(ms: Long) {
         val dur = getLength()
         val safeMs = if (dur > 1000L) ms.coerceIn(0L, dur - 500L) else ms.coerceAtLeast(0L)
-        player.setSeekParameters(
-            androidx.media3.exoplayer.SeekParameters.EXACT
-        )
+        val cur = player.currentPosition.coerceAtLeast(0L)
+        val params = when {
+            safeMs > cur -> androidx.media3.exoplayer.SeekParameters.NEXT_SYNC
+            safeMs < cur -> androidx.media3.exoplayer.SeekParameters.PREVIOUS_SYNC
+            else -> androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
+        }
+        player.setSeekParameters(params)
         CaptionController.onSeek()
         player.seekTo(safeMs)
     }

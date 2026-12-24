@@ -171,6 +171,12 @@ open class PlayerActivity : Activity() {
 
     // gestures
     private var gMode = 0
+    private var longPressBoosting = false
+    private var preBoostRate = 1f
+    private var boostPill: LinearLayout? = null
+    private var boostSpeedTv: TextView? = null
+    private val boostArrows = mutableListOf<TextView>()
+    private var boostAnim: android.animation.ValueAnimator? = null
     private var seekTarget = 0L
     private var brightCur = 0.5f
     private var volCur = 0.5f
@@ -425,6 +431,7 @@ open class PlayerActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus && gMode != 0) revertAccidentalGesture()
+        if (!hasFocus && longPressBoosting) stopLongPressBoost()
         if (hasFocus) {
             if (systemBarsVisible) showBars() else hideBars()
         }
@@ -1429,7 +1436,62 @@ open class PlayerActivity : Activity() {
         msgTv.visibility = View.GONE
     }
 
+    private fun startLongPressBoost() {
+        if (locked || zooming || audioMode || longPressBoosting) return
+        longPressBoosting = true
+        preBoostRate = rate
+        val boostSpeed = if (rate >= 4f) 5f else 4f
+        setRateTo(boostSpeed)
+        val lbl = if (boostSpeed == 5f) "5X" else "4X"
+        boostSpeedTv?.text = lbl
+        boostPill?.let { pill ->
+            pill.visibility = View.VISIBLE
+            pill.alpha = 0f
+            pill.scaleX = 0.92f
+            pill.scaleY = 0.92f
+            pill.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140L).start()
+        }
+        boostAnim?.cancel()
+        boostAnim = android.animation.ValueAnimator.ofFloat(0f, 3f).apply {
+            duration = 620L
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { va ->
+                val phase = va.animatedValue as Float
+                val shift = dp(2).toFloat()
+                for (i in boostArrows.indices) {
+                    var dist = Math.abs(phase - i.toFloat())
+                    if (dist > 1.5f) dist = 3f - dist
+                    val energy = (1f - dist / 1.15f).coerceIn(0f, 1f)
+                    val tv = boostArrows[i]
+                    tv.alpha = 0.22f + 0.78f * energy
+                    val sc = 0.86f + 0.24f * energy
+                    tv.scaleX = sc
+                    tv.scaleY = sc
+                    tv.translationX = -shift * 0.5f + shift * energy
+                }
+            }
+            start()
+        }
+    }
+
+    private fun stopLongPressBoost() {
+        if (!longPressBoosting) return
+        longPressBoosting = false
+        boostAnim?.cancel()
+        boostAnim = null
+        boostPill?.let { pill ->
+            pill.animate().cancel()
+            pill.visibility = View.GONE
+        }
+        setRateTo(preBoostRate)
+    }
+
     private fun endGesture() {
+        if (longPressBoosting) {
+            stopLongPressBoost()
+            return
+        }
         if (gMode == 3) seekTo(seekTarget)
         gMode = 0
         ui.removeCallbacks(hideMsg)
@@ -1493,7 +1555,14 @@ open class PlayerActivity : Activity() {
                 return true
             }
 
+            override fun onLongPress(e: MotionEvent) {
+                if (!locked && !zooming && !edgeSwipeIgnored && gMode == 0 && hasWindowFocus()) {
+                    startLongPressBoost()
+                }
+            }
+
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (longPressBoosting) return true
                 if (locked || e1 == null || zooming || edgeSwipeIgnored || !hasWindowFocus()) return false
                 if (zoom > 1.02f) {
                     tx -= dx
@@ -1554,10 +1623,12 @@ open class PlayerActivity : Activity() {
                 return@setOnTouchListener false
             }
             if (act == MotionEvent.ACTION_CANCEL) {
+                stopLongPressBoost()
                 revertAccidentalGesture()
                 return@setOnTouchListener false
             }
             if (!zooming && ev.pointerCount > 1) {
+                stopLongPressBoost()
                 zooming = true
                 gMode = 0
                 val cancel = MotionEvent.obtain(ev)
@@ -1668,6 +1739,50 @@ open class PlayerActivity : Activity() {
         msgTv.setPadding(dp(20), dp(10), dp(20), dp(10))
         msgTv.visibility = View.GONE
         root.addView(msgTv, FrameLayout.LayoutParams(WC, WC, Gravity.CENTER))
+
+        val pillBg = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xCC121212.toInt())
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), 0x33FFFFFF)
+        }
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = pillBg
+            setPadding(dp(14), dp(7), dp(16), dp(7))
+            visibility = View.GONE
+        }
+        boostArrows.clear()
+        for (i in 0 until 3) {
+            val arr = TextView(this).apply {
+                text = "▶"
+                textSize = 11.5f
+                setTextColor(0xFFFFFFFF.toInt())
+                setPadding(dp(1), 0, dp(1), 0)
+            }
+            boostArrows.add(arr)
+            pill.addView(arr)
+        }
+        val spTv = TextView(this).apply {
+            text = "4X"
+            textSize = 14.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(0xFF00E676.toInt())
+            setPadding(dp(7), 0, dp(5), 0)
+        }
+        boostSpeedTv = spTv
+        pill.addView(spTv)
+        val lblTv = TextView(this).apply {
+            text = "speed playing"
+            textSize = 14f
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        pill.addView(lblTv)
+        boostPill = pill
+        val pillLp = FrameLayout.LayoutParams(WC, WC, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = dp(24)
+        }
+        root.addView(pill, pillLp)
 
         // ---- top bar: back | title | info | rotate ----
         topBar = LinearLayout(this)
@@ -1810,12 +1925,22 @@ open class PlayerActivity : Activity() {
         seek.progressTintList = ColorStateList.valueOf(ac)
         seek.thumbTintList = ColorStateList.valueOf(ac)
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var lastLiveSeekMs = 0L
+
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                if (fromUser) curTv.text = fmt(p.toLong())
+                if (fromUser) {
+                    curTv.text = fmt(p.toLong())
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastLiveSeekMs >= 120L) {
+                        lastLiveSeekMs = now
+                        seekTo(p.toLong())
+                    }
+                }
             }
 
             override fun onStartTrackingTouch(s: SeekBar?) {
                 userSeeking = true
+                lastLiveSeekMs = 0L
                 ui.removeCallbacks(hideRun)
             }
 
@@ -1879,7 +2004,7 @@ open class PlayerActivity : Activity() {
         exRow.addView(speedBtn)
         scaleIdx = Prefs.videoScale(this).coerceIn(0, scales.lastIndex)
         mp.setVideoScale(scales[scaleIdx])
-        exRow.addView(ib(scaleNames[scaleIdx], 14f) { b ->
+        val scaleBtn = ib(scaleNames[scaleIdx], 12.5f) { b ->
             scaleIdx = (scaleIdx + 1) % scales.size
             Prefs.setVideoScale(this, scaleIdx)
             mp.setVideoScale(scales[scaleIdx])
@@ -1887,7 +2012,21 @@ open class PlayerActivity : Activity() {
             showMsg("Screen: " + scaleNames[scaleIdx])
             resetZoom()
             showControls()
-        })
+        }
+        scaleBtn.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xFFFFFFFF.toInt())
+            cornerRadius = dp(6).toFloat()
+        }
+        scaleBtn.setTextColor(0xFF000000.toInt())
+        scaleBtn.setTypeface(null, android.graphics.Typeface.BOLD)
+        scaleBtn.gravity = Gravity.CENTER
+        scaleBtn.minWidth = dp(46)
+        scaleBtn.setPadding(dp(9), dp(3), dp(9), dp(3))
+        val scaleLp = LinearLayout.LayoutParams(WC, WC).apply {
+            leftMargin = dp(6)
+            rightMargin = dp(6)
+        }
+        exRow.addView(scaleBtn, scaleLp)
         val repBtn = ib("\uD83D\uDD01", 18f) { b ->
             val v = (Prefs.repeatFor(this, true) + 1) % 3
             Prefs.setRepeatFor(this, true, v)

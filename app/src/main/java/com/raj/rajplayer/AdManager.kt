@@ -466,53 +466,9 @@ object AdManager {
             }
             lastTickElapsedMs = now
 
-            // Preload interstitial early so mid-roll never causes a blank pause
-            if (midrollWatchMs >= MonetizationConfig.MIDROLL_WATCH_INTERVAL_MS / 2 && interstitialAd == null && sdkReady) {
+            // Mid-roll ads disabled during active playback; only preload for pause/exit
+            if (totalWatchMs >= 30_000L && interstitialAd == null && sdkReady) {
                 preloadInterstitial(activity.applicationContext)
-            }
-
-            if (!midrollCountdownActive && !midrollShowing &&
-                midrollWatchMs >= MonetizationConfig.MIDROLL_WATCH_INTERVAL_MS &&
-                !AdBlockGuard.isBlocked() && interstitialAd != null
-            ) {
-                midrollCountdownActive = true
-                Toast.makeText(activity, "Ad break in 3s... (Go Pro for Ad-Free)", Toast.LENGTH_SHORT).show()
-                ui.postDelayed({
-                    midrollCountdownActive = false
-                    if (activity.isFinishing || activity.isDestroyed || !canShowAdsNow(activity)) return@postDelayed
-                    if (activity.isInPictureInPictureMode) return@postDelayed
-                    val ad = interstitialAd ?: return@postDelayed
-                    interstitialAd = null
-                    midrollShowing = true
-                    midrollWatchMs = 0L
-                    lastInterstitialMs = SystemClock.elapsedRealtime()
-                    pauseAction()
-                    ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                        override fun onAdDismissedFullScreenContent() {
-                            midrollShowing = false
-                            lastTickElapsedMs = SystemClock.elapsedRealtime()
-                            preloadInterstitial(activity.applicationContext)
-                            if (!activity.isFinishing && !activity.isDestroyed) {
-                                ui.post { resumeAction() }
-                            }
-                        }
-                        override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                            midrollShowing = false
-                            lastTickElapsedMs = SystemClock.elapsedRealtime()
-                            preloadInterstitial(activity.applicationContext)
-                            if (!activity.isFinishing && !activity.isDestroyed) {
-                                ui.post { resumeAction() }
-                            }
-                        }
-                    }
-                    try {
-                        ad.show(activity)
-                    } catch (_: Exception) {
-                        midrollShowing = false
-                        preloadInterstitial(activity.applicationContext)
-                        if (!activity.isFinishing && !activity.isDestroyed) resumeAction()
-                    }
-                }, 2500L)
             }
         } else {
             lastTickElapsedMs = 0L

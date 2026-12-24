@@ -641,7 +641,13 @@ object Engine {
         try {
             val exo = mp?.player
             if (exo != null) {
-                exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+                val cur = exo.currentPosition.coerceAtLeast(0L)
+                val params = when {
+                    safeMs > cur -> androidx.media3.exoplayer.SeekParameters.NEXT_SYNC
+                    safeMs < cur -> androidx.media3.exoplayer.SeekParameters.PREVIOUS_SYNC
+                    else -> androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC
+                }
+                exo.setSeekParameters(params)
                 exo.seekTo(safeMs)
                 exo.playWhenReady = true
             } else {
