@@ -107,6 +107,64 @@ object ProManager {
         prefs(ctx).edit().remove(KEY_PAID_B).remove(KEY_PAID_M).apply()
     }
 
+    data class RemotePlanConfig(
+        val monthlyPriceAmount: String,
+        val lifetimePriceAmount: String,
+        val monthlyPaymentUrl: String,
+        val lifetimePaymentUrl: String
+    )
+
+    fun getCachedPlanConfig(ctx: Context): RemotePlanConfig {
+        val sp = ctx.applicationContext.getSharedPreferences("lp_remote_cfg_v1", Context.MODE_PRIVATE)
+        val mAmt = sp.getString("m_amt", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.MONTHLY_PRICE_AMOUNT
+        val lAmt = sp.getString("l_amt", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.LIFETIME_PRICE_AMOUNT
+        val mUrl = sp.getString("m_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.MONTHLY_PAYMENT_URL
+        val lUrl = sp.getString("l_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.LIFETIME_PAYMENT_URL
+        return RemotePlanConfig(mAmt, lAmt, mUrl, lUrl)
+    }
+
+    fun fetchRemoteConfigAsync(ctx: Context, onUpdated: (RemotePlanConfig) -> Unit) {
+        val app = ctx.applicationContext
+        val endpoint = MonetizationConfig.REMOTE_CONFIG_URL.trim()
+        if (!endpoint.startsWith("https://")) return
+        pool.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                }
+                if (conn.responseCode in 200..299) {
+                    val txt = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    val j = JSONObject(txt)
+                    val mInr = j.optInt("monthlyAmountInr", 0)
+                    val lInr = j.optInt("lifetimeAmountInr", 0)
+                    val mAmt = if (mInr > 0) "₹$mInr" else MonetizationConfig.MONTHLY_PRICE_AMOUNT
+                    val lAmt = if (lInr > 0) "₹$lInr" else MonetizationConfig.LIFETIME_PRICE_AMOUNT
+                    val mUrl = j.optString("monthlyPaymentUrl", "").trim()
+                    val lUrl = j.optString("lifetimePaymentUrl", "").trim()
+                    app.getSharedPreferences("lp_remote_cfg_v1", Context.MODE_PRIVATE).edit()
+                        .putString("m_amt", mAmt)
+                        .putString("l_amt", lAmt)
+                        .putString("m_url", mUrl)
+                        .putString("l_url", lUrl)
+                        .apply()
+                    val cfg = RemotePlanConfig(
+                        mAmt,
+                        lAmt,
+                        mUrl.ifBlank { MonetizationConfig.MONTHLY_PAYMENT_URL },
+                        lUrl.ifBlank { MonetizationConfig.LIFETIME_PAYMENT_URL }
+                    )
+                    ui.post { onUpdated(cfg) }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun status(ctx: Context): Status {
         AppSecurity.enforce(ctx)
         val nowWall = System.currentTimeMillis()

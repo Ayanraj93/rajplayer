@@ -263,17 +263,18 @@ object PaywallDialog {
             return PlanUi(card, radio, priceTv)
         }
 
+        var planCfg = ProManager.getCachedPlanConfig(activity)
         val lifetimeUi = buildPlanCard(
             MonetizationConfig.LIFETIME_PLAN_LABEL,
             "Pay once • Permanent ad-free access",
-            MonetizationConfig.LIFETIME_PRICE_AMOUNT,
+            planCfg.lifetimePriceAmount,
             MonetizationConfig.LIFETIME_PRICE_UNIT,
             "BEST VALUE"
         )
         val monthlyUi = buildPlanCard(
             MonetizationConfig.MONTHLY_PLAN_LABEL,
             "Flexible 30-day Pro pass",
-            MonetizationConfig.MONTHLY_PRICE_AMOUNT,
+            planCfg.monthlyPriceAmount,
             MonetizationConfig.MONTHLY_PRICE_UNIT,
             null
         )
@@ -313,9 +314,9 @@ object PaywallDialog {
             styleCard(lifetimeUi, selectedLifetime)
             styleCard(monthlyUi, !selectedLifetime)
             ctaBtn.text = if (selectedLifetime) {
-                "Continue with Lifetime  •  ${MonetizationConfig.LIFETIME_PRICE_AMOUNT}"
+                "Continue with Lifetime  •  ${planCfg.lifetimePriceAmount}"
             } else {
-                "Continue with Monthly  •  ${MonetizationConfig.MONTHLY_PRICE_AMOUNT}/mo"
+                "Continue with Monthly  •  ${planCfg.monthlyPriceAmount}/mo"
             }
         }
 
@@ -323,8 +324,17 @@ object PaywallDialog {
         monthlyUi.card.setOnClickListener { selectedLifetime = false; paintSelection() }
         paintSelection()
 
+        ProManager.fetchRemoteConfigAsync(activity) { fresh ->
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                planCfg = fresh
+                lifetimeUi.priceTv.text = fresh.lifetimePriceAmount
+                monthlyUi.priceTv.text = fresh.monthlyPriceAmount
+                paintSelection()
+            }
+        }
+
         ctaBtn.setOnClickListener {
-            val url = if (selectedLifetime) MonetizationConfig.LIFETIME_PAYMENT_URL else MonetizationConfig.MONTHLY_PAYMENT_URL
+            val url = if (selectedLifetime) planCfg.lifetimePaymentUrl else planCfg.monthlyPaymentUrl
             if (url.isBlank()) {
                 Toast.makeText(
                     activity,

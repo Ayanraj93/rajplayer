@@ -24,8 +24,9 @@ object MonetizationConfig {
     const val MONTHLY_PAYMENT_URL = ""
     const val LIFETIME_PAYMENT_URL = ""
 
-    // HTTPS license verification endpoint (Cloudflare Workers / Supabase)
-    const val LICENSE_VERIFY_URL = ""
+    // HTTPS license verification & dynamic pricing endpoints (Cloudflare Workers)
+    const val LICENSE_VERIFY_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/verify-license"
+    const val REMOTE_CONFIG_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/config"
 
     // Smart Ad Pacing & Earning Rules (AdMob Policy-Safe)
     const val FREE_FIRST_LAUNCHES = 1                   // 1st install open = 0 ads; 2nd open onwards = ads ON
