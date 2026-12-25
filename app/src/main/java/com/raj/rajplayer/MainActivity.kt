@@ -87,6 +87,7 @@ class MainActivity : Activity() {
     private var permissionGrantedAtPause = false
     private var dirty = true
     private var tab = 0
+    private var folderMediaTab = 0
     private var curListView: ListView? = null
     private val tabScrollPos = HashMap<Int, Pair<Int, Int>>()
     private var pendingStreamUrl: String? = null
@@ -1625,7 +1626,7 @@ class MainActivity : Activity() {
                     4 -> {
                         val added = Prefs.toggleFav(this, u.toString())
                         toast(if (added) "Added to Playlist" else "Removed from Playlist")
-                        if (tab == 2) showHome()
+                        if (tab == 3) showHome()
                     }
                     5 -> if (aud) {
                         selected.clear()
@@ -2503,36 +2504,39 @@ class MainActivity : Activity() {
 
             if (ProManager.isPaidPro(this)) {
                 val vipBg = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(8).toFloat()
-                    setColor(0xCC0D131F.toInt())
+                    cornerRadius = dp(7).toFloat()
+                    setColor(0xE60B0F1A.toInt())
                     setStroke(dp(1), 0xFFFFD700.toInt())
                 }
                 val vipBadge = TextView(this).apply {
                     tag = "lp_vip_rgb_badge"
-                    text = "\u2605 VIP"
+                    text = "VIP"
                     textSize = 9.5f
+                    letterSpacing = 0.1f
+                    gravity = Gravity.CENTER
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(0xFFFFD700.toInt())
                     setSingleLine(true)
                     setPadding(dp(6), dp(2), dp(6), dp(2))
                     background = vipBg
-                    setShadowLayer(4f, 0f, 0f, 0xAA000000.toInt())
+                    setShadowLayer(10f, 0f, 0f, 0xFFFFD700.toInt())
                 }
                 val vipAnim = android.animation.ValueAnimator.ofArgb(
-                    0xFFFF3B30.toInt(),
+                    0xFFFFD700.toInt(),
+                    0xFFFFFFFF.toInt(),
                     0xFFFFB300.toInt(),
-                    0xFF00E676.toInt(),
                     0xFF00E5FF.toInt(),
-                    0xFF7C4DFF.toInt(),
+                    0xFF00E676.toInt(),
                     0xFFFF2E93.toInt(),
-                    0xFFFF3B30.toInt()
+                    0xFFFFD700.toInt()
                 ).apply {
-                    duration = 2800L
+                    duration = 2200L
                     repeatCount = android.animation.ValueAnimator.INFINITE
                     interpolator = android.view.animation.LinearInterpolator()
                     addUpdateListener { anim ->
                         val c = anim.animatedValue as Int
                         vipBadge.setTextColor(c)
+                        vipBadge.setShadowLayer(12f, 0f, 0f, c)
                         vipBg.setStroke(dp(1), c)
                     }
                 }
@@ -2545,7 +2549,7 @@ class MainActivity : Activity() {
                     }
                 })
                 brandRow.addView(vipBadge, LinearLayout.LayoutParams(WC, WC).apply {
-                    marginStart = dp(6)
+                    marginStart = dp(4)
                 })
                 if (vipBadge.isAttachedToWindow && !vipAnim.isStarted) vipAnim.start()
             }
@@ -2592,20 +2596,26 @@ class MainActivity : Activity() {
                 }
             }
 
-            // Long-press on Love Player opens Multiple Features menu
+            // Long-press on Love Player opens Multiple Features & License menu
             brandRow.setOnLongClickListener {
                 playBrandOutlineAnim(glow = true)
                 val pt = ProManager.proTag(this)
-                val feats = arrayOf(
+                val paidNow = ProManager.isPaidPro(this)
+                val stLabel = ProManager.status(this).label
+                val featsList = mutableListOf(
                     "Magnet / HTTP / Torrent Stream",
                     "Multiple Share / Select Videos",
                     "Convert Multiple Videos to Audio$pt",
                     "Codec Info (HW / SW)$pt",
-                    "Real CPU & Hardware Info$pt"
+                    "Real CPU & Hardware Info$pt",
+                    if (paidNow) "Pro License / Switch Plan ($stLabel)" else "License Key Login / Upgrade Pro"
                 )
+                if (paidNow) {
+                    featsList.add("Logout License (Switch Plan)")
+                }
                 AlertDialog.Builder(this)
-                    .setTitle("Love Player Features")
-                    .setItems(feats) { _, which ->
+                    .setTitle("Love Player Options")
+                    .setItems(featsList.toTypedArray()) { _, which ->
                         when (which) {
                             0 -> streamDialog()
                             1 -> {
@@ -2632,6 +2642,19 @@ class MainActivity : Activity() {
                             4 -> ProManager.requirePro(this, "Real CPU & Hardware Info") {
                                 startActivity(Intent(this, CpuInfoActivity::class.java))
                             }
+                            5 -> PaywallDialog.show(this) {
+                                showHome()
+                            }
+                            6 -> AlertDialog.Builder(this)
+                                .setTitle("Logout License?")
+                                .setMessage("Current plan ($stLabel) will be logged out from this device. You can switch to Monthly/Lifetime or log in again anytime.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Logout") { _, _ ->
+                                    ProManager.logoutLicense(this)
+                                    toast("License logged out. You can now switch plans.")
+                                    showHome()
+                                }
+                                .show()
                         }
                     }
                     .show()
@@ -2675,9 +2698,10 @@ class MainActivity : Activity() {
         navRow.gravity = Gravity.CENTER_VERTICAL
         navRow.setPadding(0, dp(8), 0, dp(8))
         val tabs = LinearLayout(this)
-        val tabNames = arrayOf("Videos", "Music", "Playlist")
+        val tabNames = arrayOf("Videos", "Music", "Folder", "Playlist")
         for (i in tabNames.indices) {
             tabs.addView(tabBtn(tabNames[i], tab == i, ac, tc) {
+                if (i == 0 || i == 1) folderMediaTab = i
                 tab = i
                 openFolder = null
                 showHome()
@@ -2807,15 +2831,41 @@ class MainActivity : Activity() {
         val of = openFolder
         val q = query.trim().lowercase()
 
-        if (tab !in 0..2) tab = 0
+        if (tab !in 0..3) tab = 0
         if (conversionSelectMode) {
             shown = videos
             for (v in shown) items.add(itemOf(v, "V"))
-        } else if (tab == 2) {
+        } else if (tab == 3) {
             val favSet = Prefs.favs(this)
             val favItems = videos.filter { favSet.contains(it.uri.toString()) } + audios.filter { favSet.contains(it.uri.toString()) }
             shown = if (q.isNotEmpty()) favItems.filter { it.name.lowercase().contains(q) } else favItems
             for (v in shown) items.add(itemOf(v, "\u2B50"))
+        } else if (tab == 2) {
+            val isAudioMode = folderMediaTab == 1
+            val minDuration = Prefs.audioMinDurationMs(this)
+            val sourceMedia = if (isAudioMode) {
+                if (minDuration <= 0L) audios else audios.filter { it.dur >= minDuration }
+            } else {
+                videos
+            }
+            if (of != null) {
+                val inFolder = sourceMedia.filter { it.folder == of }
+                shown = if (q.isNotEmpty()) inFolder.filter { it.name.lowercase().contains(q) } else inFolder
+                val badge = if (isAudioMode) "\uD83C\uDFB5" else "V"
+                for (v in shown) items.add(itemOf(v, badge))
+            } else {
+                shown = emptyList()
+                val grouped = sourceMedia.groupBy { it.folder }
+                    .entries
+                    .sortedBy { folderName(it.key).ifEmpty { "Internal Storage" }.lowercase() }
+                for ((fKey, fList) in grouped) {
+                    val fTitle = folderName(fKey).ifEmpty { "Internal Storage" }
+                    if (q.isNotEmpty() && !fTitle.lowercase().contains(q)) continue
+                    val unit = if (isAudioMode) "audio" else "video"
+                    val sub = "${fList.size} $unit${if (fList.size == 1) "" else "s"}"
+                    items.add(Item(fTitle, sub, null, "\uD83D\uDCC1", "F:$fKey", ""))
+                }
+            }
         } else if (tab == 1) {
             val minDuration = Prefs.audioMinDurationMs(this)
             val baseAudios = if (minDuration <= 0L) audios else audios.filter { it.dur >= minDuration }
@@ -2830,8 +2880,10 @@ class MainActivity : Activity() {
         if (items.isEmpty()) {
             val emptyMsg = when {
                 loading || !initialLoadDone -> ""
-                tab == 2 && q.isNotEmpty() -> "No matching items in Playlist."
-                tab == 2 -> "Playlist is empty. Long-press an item and choose Add to Playlist."
+                tab == 3 && q.isNotEmpty() -> "No matching items in Playlist."
+                tab == 3 -> "Playlist is empty. Long-press an item and choose Add to Playlist."
+                tab == 2 && q.isNotEmpty() -> "No matching folders found."
+                tab == 2 -> if (folderMediaTab == 1) "No audio folders found." else "No video folders found."
                 tab == 1 && q.isNotEmpty() -> "No matching music found."
                 tab == 0 && q.isNotEmpty() -> "No matching video found."
                 else -> "No items found."
@@ -2846,7 +2898,10 @@ class MainActivity : Activity() {
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        if (of != null && q.isEmpty() && tab == 0) col.addView(label("\uD83D\uDCC1 " + folderName(of), 15f, tc))
+        if (of != null && q.isEmpty() && (tab == 0 || tab == 2)) {
+            val modeTag = if (tab == 2) (if (folderMediaTab == 1) " (Audio)" else " (Videos)") else ""
+            col.addView(label("\uD83D\uDCC1 " + folderName(of).ifEmpty { "Internal Storage" } + modeTag, 15f, tc))
+        }
 
         if (tab == 0 && !hasVideoPerm()) col.addView(button("Allow All Videos (Full Storage Access)", ac) { if (hasLimitedVisualPerm()) openAppSettings() else reqPerms() })
         if (tab == 0 && Build.VERSION.SDK_INT >= 30 && !hasAllFilesAccess()) col.addView(button("Allow All Files Access (Show All 4K / MKV Videos)", ac) { openAllFilesSettings() })
@@ -3376,7 +3431,7 @@ class MainActivity : Activity() {
         })
 
         root.addView(label(
-            "Hides audio files shorter than the selected duration from the Music tab only. Video list and Playlist remain unchanged.",
+            "Hides audio files shorter than the selected duration from the Music tab and Audio folders. Video list and Playlist remain unchanged.",
             12f, tc
         ))
 

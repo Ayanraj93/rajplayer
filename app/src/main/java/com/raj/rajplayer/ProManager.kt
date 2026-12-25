@@ -229,6 +229,14 @@ object ProManager {
         return p == Plan.MONTHLY || p == Plan.LIFETIME
     }
 
+    fun logoutLicense(ctx: Context) {
+        clearPaid(ctx)
+    }
+
+    fun currentLicenseKey(ctx: Context): String {
+        return readSigned(ctx, KEY_PAID_B, KEY_PAID_M)?.optString("licenseKey", "") ?: ""
+    }
+
     internal fun grantRewardedAdFree(ctx: Context, minutes: Int = MonetizationConfig.REWARD_AD_FREE_MINUTES) {
         AppSecurity.enforce(ctx)
         val nowWall = System.currentTimeMillis()
