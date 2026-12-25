@@ -2503,55 +2503,17 @@ class MainActivity : Activity() {
             brandRow.addView(brand, LinearLayout.LayoutParams(WC, WC))
 
             if (ProManager.isPaidPro(this)) {
-                val vipBg = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(7).toFloat()
-                    setColor(0xE60B0F1A.toInt())
-                    setStroke(dp(1), 0xFFFFD700.toInt())
-                }
-                val vipBadge = TextView(this).apply {
+                val vipBadge = android.widget.ImageView(this).apply {
                     tag = "lp_vip_rgb_badge"
-                    text = "VIP"
-                    textSize = 9.5f
-                    letterSpacing = 0.1f
-                    gravity = Gravity.CENTER
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(0xFFFFD700.toInt())
-                    setSingleLine(true)
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    background = vipBg
-                    setShadowLayer(10f, 0f, 0f, 0xFFFFD700.toInt())
+                    setImageResource(R.drawable.ic_vip_badge)
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    alpha = 0.92f
+                    contentDescription = "VIP"
                 }
-                val vipAnim = android.animation.ValueAnimator.ofArgb(
-                    0xFFFFD700.toInt(),
-                    0xFFFFFFFF.toInt(),
-                    0xFFFFB300.toInt(),
-                    0xFF00E5FF.toInt(),
-                    0xFF00E676.toInt(),
-                    0xFFFF2E93.toInt(),
-                    0xFFFFD700.toInt()
-                ).apply {
-                    duration = 2200L
-                    repeatCount = android.animation.ValueAnimator.INFINITE
-                    interpolator = android.view.animation.LinearInterpolator()
-                    addUpdateListener { anim ->
-                        val c = anim.animatedValue as Int
-                        vipBadge.setTextColor(c)
-                        vipBadge.setShadowLayer(12f, 0f, 0f, c)
-                        vipBg.setStroke(dp(1), c)
-                    }
-                }
-                vipBadge.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) {
-                        if (!vipAnim.isStarted) vipAnim.start()
-                    }
-                    override fun onViewDetachedFromWindow(v: View) {
-                        vipAnim.cancel()
-                    }
+                brandRow.addView(vipBadge, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                    marginStart = dp(5)
+                    gravity = Gravity.CENTER_VERTICAL
                 })
-                brandRow.addView(vipBadge, LinearLayout.LayoutParams(WC, WC).apply {
-                    marginStart = dp(4)
-                })
-                if (vipBadge.isAttachedToWindow && !vipAnim.isStarted) vipAnim.start()
             }
             brandRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
