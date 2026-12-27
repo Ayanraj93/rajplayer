@@ -1610,14 +1610,17 @@ object CaptionController {
     private fun openLiveAiDialog(activity: Activity, player: ExoPlayer?) {
         val sp = prefs(activity)
         val savedKey = sp.getString(KEY_GROQ_API, "")?.trim() ?: ""
+        val offlineReady = OfflineWhisperEngine.isModelReady(activity)
+        val engineTag = if (savedKey.isNotEmpty()) "Groq Cloud" else if (offlineReady) "Offline AI" else "Offline AI - 75MB"
         val items = arrayOf(
-            "Live AI: Hindi" + (if (sourceMode == SourceMode.LIVE_AI && liveAiLang == LiveAiLang.HINDI) "  \u2713" else ""),
-            "Live AI: English" + (if (sourceMode == SourceMode.LIVE_AI && liveAiLang == LiveAiLang.ENGLISH) "  \u2713" else ""),
+            "Live AI: Hindi ($engineTag)" + (if (sourceMode == SourceMode.LIVE_AI && liveAiLang == LiveAiLang.HINDI) "  \u2713" else ""),
+            "Live AI: English ($engineTag)" + (if (sourceMode == SourceMode.LIVE_AI && liveAiLang == LiveAiLang.ENGLISH) "  \u2713" else ""),
             "Live AI: Auto \u2192 English Translate" + (if (sourceMode == SourceMode.LIVE_AI && liveAiLang == LiveAiLang.AUTO_TO_EN) "  \u2713" else ""),
-            if (savedKey.isNotEmpty()) "Update Groq API Key (Saved \u2713)" else "Set Free Groq API Key"
+            if (offlineReady) "Delete Offline AI Model (75 MB)" else "Download Free Offline AI Model (~75 MB)",
+            if (savedKey.isNotEmpty()) "Update / Clear Groq API Key (Saved \u2713)" else "Optional: Set Groq Cloud API Key"
         )
         AlertDialog.Builder(activity)
-            .setTitle("Live AI Caption (Bluetooth OK)")
+            .setTitle("Live AI Caption (Offline + Bluetooth OK)")
             .setItems(items) { _, which ->
                 when (which) {
                     0, 1, 2 -> {
@@ -1626,26 +1629,30 @@ object CaptionController {
                             1 -> LiveAiLang.ENGLISH
                             else -> LiveAiLang.AUTO_TO_EN
                         }
+                        if (player == null) return@setItems
                         val keyNow = prefs(activity).getString(KEY_GROQ_API, "")?.trim() ?: ""
-                        if (keyNow.isEmpty()) {
-                            promptApiKeyDialog(
-                                activity,
-                                "Free Groq API Key (Whisper AI)",
-                                "Enter your free API key from console.groq.com for ultra-accurate Live AI Captions (works with Bluetooth earphones, 0 MB extra app size).",
-                                KEY_GROQ_API
-                            ) { newKey ->
-                                if (newKey.isNotEmpty() && player != null) {
-                                    startLiveAi(activity, player, target, newKey)
-                                }
-                            }
-                        } else if (player != null) {
+                        if (keyNow.isNotEmpty()) {
                             startLiveAi(activity, player, target, keyNow)
+                        } else if (OfflineWhisperEngine.isModelReady(activity)) {
+                            startLiveAi(activity, player, target, "")
+                        } else {
+                            OfflineWhisperEngine.downloadWithDialog(activity) {
+                                startLiveAi(activity, player, target, "")
+                            }
                         }
                     }
-                    3 -> promptApiKeyDialog(
+                    3 -> {
+                        if (offlineReady) {
+                            OfflineWhisperEngine.deleteModel(activity)
+                            PlaybackErrorUi.show(activity, "Offline AI Model Deleted", "ऑफलाइन AI मॉडल हटा दिया गया", 0xFFF59E0B.toInt(), 0xFFFACC15.toInt())
+                        } else {
+                            OfflineWhisperEngine.downloadWithDialog(activity) { }
+                        }
+                    }
+                    4 -> promptApiKeyDialog(
                         activity,
-                        "Free Groq API Key (Whisper AI)",
-                        "Enter your free API key from console.groq.com for ultra-accurate Live AI Captions (works with Bluetooth earphones).",
+                        "Optional: Groq Cloud API Key",
+                        "Leave empty to use 100% Free Offline AI. Paste a Groq key only if you want cloud transcription.",
                         KEY_GROQ_API
                     ) { }
                 }
@@ -1739,7 +1746,11 @@ object CaptionController {
                         val keySnap = liveApiKeyCache
                         liveExec.execute {
                             try {
-                                val text = callGroqWhisper(chunk, langSnap, keySnap)
+                                val text = if (keySnap.isNotBlank()) {
+                                    callGroqWhisper(chunk, langSnap, keySnap)
+                                } else {
+                                    OfflineWhisperEngine.transcribe(activity, chunk, langSnap.langCode, langSnap.toEnglish)
+                                }
                                 if (sourceMode == SourceMode.LIVE_AI && !text.isNullOrBlank()) {
                                     val clean = text.trim()
                                     lastCueText = clean

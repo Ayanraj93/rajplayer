@@ -93,6 +93,19 @@ jobs:
             echo "WARNING: RELEASE_KEYSTORE_B64 not set, using debug.keystore"
           fi
 
+      - name: Download Sherpa-ONNX Android AAR
+        run: |
+          mkdir -p app/libs
+          python3 -c "
+          import json, re, urllib.request
+          req = urllib.request.Request('https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest', headers={'User-Agent': 'LovePlayer-CI'})
+          data = json.loads(urllib.request.urlopen(req).read())
+          urls = [a['browser_download_url'] for a in data.get('assets', []) if re.match(r'^sherpa-onnx-[0-9.]+\.aar$', a['name'])]
+          if not urls: urls = [a['browser_download_url'] for a in data.get('assets', []) if a['name'].endswith('.aar')]
+          print('Downloading:', urls[0])
+          urllib.request.urlretrieve(urls[0], 'app/libs/sherpa-onnx.aar')
+          "
+          ls -lh app/libs/sherpa-onnx.aar
       - name: Build slim release APK
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}

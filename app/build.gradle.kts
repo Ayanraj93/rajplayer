@@ -100,6 +100,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation("com.google.android.gms:play-services-ads:23.6.0")
     implementation("androidx.work:work-runtime:2.9.1")
     val media3Version = "1.11.1"
