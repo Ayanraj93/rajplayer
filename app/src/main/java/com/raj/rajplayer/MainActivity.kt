@@ -2130,33 +2130,73 @@ class MainActivity : Activity() {
             val u = item.uri
             val isLast = !isFolder && u != null && u.toString() == Prefs.lastPlayedUri(this@MainActivity)
             v.setBackgroundColor(if (isLast) (ac and 0x00FFFFFF) or 0x33000000 else Color.TRANSPARENT)
+            val tMode = Prefs.themeMode(this@MainActivity)
             holder.title.text = (if (isLast) "\u25B6 " else "") + item.title
-            if (u != null && isAudio(u)) {
-                holder.title.setSolidColor(audioSolidPalette[position % audioSolidPalette.size])
-            } else {
-                holder.title.useRgbColors()
-                holder.title.setTextColor(if (isLast) ac else tc)
+            when (tMode) {
+                "rgb" -> {
+                    if (isFolder || (u != null && isAudio(u))) {
+                        holder.title.setSolidColor(audioSolidPalette[position % audioSolidPalette.size])
+                    } else {
+                        holder.title.useRgbColors()
+                        holder.title.setTextColor(if (isLast) ac else tc)
+                    }
+                }
+                "pink" -> holder.title.setSolidColor(if (isLast) ac else tc)
+                "dark" -> holder.title.setSolidColor(Color.WHITE)
+                "light" -> holder.title.setSolidColor(Color.BLACK)
+                "gradient" -> {
+                    val gCol = when {
+                        isLast -> ac
+                        isFolder -> Color.parseColor("#38BDF8")
+                        u != null && isAudio(u) -> Color.parseColor("#F472B6")
+                        else -> Color.parseColor("#F3E8FF")
+                    }
+                    holder.title.setSolidColor(gCol)
+                }
+                else -> holder.title.setSolidColor(if (isLast) ac else tc)
             }
             if (u != null && !isFolder && !isAudio(u)) {
                 val subText = android.text.SpannableString(item.sub)
                 val pathEnd = item.sub.indexOf('\n').let { if (it < 0) item.sub.length else it }
+                val sizeStart = item.sub.indexOf("Size:")
+                val colFolder = when (tMode) {
+                    "pink" -> Color.parseColor("#F472B6")
+                    "dark" -> Color.WHITE
+                    "light" -> Color.BLACK
+                    "gradient" -> Color.parseColor("#C4B5FD")
+                    "none" -> Color.parseColor("#94A3B8")
+                    else -> metaColors[0]
+                }
+                val colSize = when (tMode) {
+                    "pink" -> Color.parseColor("#F9A8D4")
+                    "dark" -> Color.WHITE
+                    "light" -> Color.BLACK
+                    "gradient" -> Color.parseColor("#67E8F9")
+                    "none" -> Color.parseColor("#CBD5E1")
+                    else -> metaColors[1]
+                }
                 if (pathEnd > 0) {
                     subText.setSpan(
-                        android.text.style.ForegroundColorSpan(metaColors[0]),
+                        android.text.style.ForegroundColorSpan(colFolder),
                         0, pathEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
-                val sizeStart = item.sub.indexOf("Size:")
                 if (sizeStart >= 0) {
                     subText.setSpan(
-                        android.text.style.ForegroundColorSpan(metaColors[1]),
+                        android.text.style.ForegroundColorSpan(colSize),
                         sizeStart, item.sub.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
                 holder.sub.text = subText
             } else {
                 holder.sub.text = item.sub
-                holder.sub.setTextColor(Color.parseColor("#AAB4C3"))
+                holder.sub.setTextColor(when (tMode) {
+                    "pink" -> Color.parseColor("#F472B6")
+                    "dark" -> Color.WHITE
+                    "light" -> Color.BLACK
+                    "gradient" -> Color.parseColor("#C4B5FD")
+                    else -> Color.parseColor("#AAB4C3")
+                })
             }
             holder.badge.text = item.badge
             holder.badge.visibility = if (item.badge.isEmpty()) View.GONE else View.VISIBLE
@@ -2177,12 +2217,28 @@ class MainActivity : Activity() {
                     if (inf.hdr != "SDR") s += (if (s.isEmpty()) "" else "  \u2022  ") + inf.hdr
                 }
                 val infoText = android.text.SpannableString(s)
+                val colQuality = when (tMode) {
+                    "pink" -> Color.parseColor("#FF80BF")
+                    "dark" -> Color.WHITE
+                    "light" -> Color.BLACK
+                    "gradient" -> Color.parseColor("#FDE047")
+                    "none" -> Color.parseColor("#FACC15")
+                    else -> Color.parseColor("#FFEA00")
+                }
+                val colFps = when (tMode) {
+                    "pink" -> Color.parseColor("#F9A8D4")
+                    "dark" -> Color.WHITE
+                    "light" -> Color.BLACK
+                    "gradient" -> Color.parseColor("#67E8F9")
+                    "none" -> Color.parseColor("#CBD5E1")
+                    else -> metaColors[3]
+                }
                 val qualityLabel = if (inf != null && inf.w > 0 && inf.h > 0)
                     VideoInfo.listResLabel(inf.w, inf.h) else item.res
                 val qualityStart = if (qualityLabel.isNotEmpty()) s.indexOf(qualityLabel) else -1
                 if (qualityStart >= 0) {
                     infoText.setSpan(
-                        android.text.style.ForegroundColorSpan(metaColors[2]),
+                        android.text.style.ForegroundColorSpan(colQuality),
                         qualityStart, qualityStart + qualityLabel.length,
                         android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
@@ -2192,13 +2248,18 @@ class MainActivity : Activity() {
                 val fpsStart = if (fpsLabel.isNotEmpty()) s.indexOf(fpsLabel) else -1
                 if (fpsStart >= 0) {
                     infoText.setSpan(
-                        android.text.style.ForegroundColorSpan(metaColors[3]),
+                        android.text.style.ForegroundColorSpan(colFps),
                         fpsStart, fpsStart + fpsLabel.length,
                         android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
                 holder.info.text = infoText
-                holder.info.setTextColor(Color.parseColor("#AAB4C3"))
+                holder.info.setTextColor(when (tMode) {
+                    "pink" -> Color.parseColor("#F9A8D4")
+                    "dark" -> Color.WHITE
+                    "light" -> Color.BLACK
+                    else -> Color.parseColor("#AAB4C3")
+                })
                 holder.info.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
                 if (inf == null) VideoInfo.probeAsync(this@MainActivity, u) {
                     val pInf = VideoInfo.cached(u)

@@ -17,38 +17,59 @@ object Theme {
 
     fun accentOf(mode: String): Int = when (mode) {
         "rgb" -> rgbNow(0f)
-        "pink" -> Color.parseColor("#FF4081")
-        "light" -> Color.parseColor("#2979FF")
-        "gradient" -> Color.parseColor("#E040FB")
+        "pink" -> Color.parseColor("#FF2E88")
+        "dark" -> Color.parseColor("#1F1F23")
+        "light" -> Color.parseColor("#2563EB")
+        "gradient" -> Color.parseColor("#C026D3")
+        "none" -> Color.parseColor("#38BDF8")
         else -> Color.parseColor("#00E676")
     }
 
     fun preset(mode: String, key: String): Int {
-        val light = mode == "light"
         val accent = accentOf(mode)
         return when (key) {
             Prefs.K_BG -> when (mode) {
-                "light" -> Color.parseColor("#F5F7FA")
-                "pink" -> Color.parseColor("#1A0A12")
-                "gradient" -> Color.parseColor("#120A1E")
+                "light" -> Color.parseColor("#FFFFFF")
+                "pink" -> Color.parseColor("#160812")
+                "dark" -> Color.parseColor("#000000")
+                "gradient" -> Color.parseColor("#0D0820")
                 "rgb" -> Color.parseColor("#05060D")
-                else -> Color.parseColor("#0B0F14")
+                "none" -> Color.parseColor("#121316")
+                else -> Color.parseColor("#000000")
             }
             Prefs.K_ACCENT -> accent
             Prefs.K_TEXT, Prefs.K_ATEXT -> when (mode) {
+                "pink" -> Color.parseColor("#FF80BF")
                 "dark" -> Color.parseColor("#FFFFFF")
-                "light" -> Color.parseColor("#111111")
+                "light" -> Color.parseColor("#000000")
+                "gradient" -> Color.parseColor("#E9D5FF")
+                "none" -> Color.parseColor("#F1F5F9")
                 else -> Color.parseColor("#69F0AE")
             }
-            Prefs.K_VBAR -> Color.parseColor("#99000000")
-            Prefs.K_VTEXT -> if (mode == "dark") Color.parseColor("#FFFFFF") else Color.parseColor("#69F0AE")
-            Prefs.K_ABAR -> (accent and 0x00FFFFFF) or 0x33000000
+            Prefs.K_VBAR -> if (mode == "dark") Color.parseColor("#CC000000") else Color.parseColor("#99000000")
+            Prefs.K_VTEXT -> when (mode) {
+                "pink" -> Color.parseColor("#FF80BF")
+                "dark", "light", "none" -> Color.parseColor("#FFFFFF")
+                "gradient" -> Color.parseColor("#F3E8FF")
+                else -> Color.parseColor("#69F0AE")
+            }
+            Prefs.K_ABAR -> if (mode == "dark") Color.parseColor("#141416") else (accent and 0x00FFFFFF) or 0x33000000
             Prefs.K_ICON -> when (mode) {
+                "pink" -> Color.parseColor("#FF80BF")
                 "dark" -> Color.parseColor("#FFFFFF")
-                "light" -> Color.parseColor("#111111")
+                "light" -> Color.parseColor("#000000")
+                "gradient" -> Color.parseColor("#E9D5FF")
+                "none" -> Color.parseColor("#F1F5F9")
                 else -> Color.parseColor("#69F0AE")
             }
-            else -> if (mode == "dark") Color.parseColor("#FFFFFF") else Color.parseColor("#69F0AE")
+            else -> when (mode) {
+                "pink" -> Color.parseColor("#FF80BF")
+                "dark" -> Color.parseColor("#FFFFFF")
+                "light" -> Color.parseColor("#000000")
+                "gradient" -> Color.parseColor("#E9D5FF")
+                "none" -> Color.parseColor("#F1F5F9")
+                else -> Color.parseColor("#69F0AE")
+            }
         }
     }
 }
