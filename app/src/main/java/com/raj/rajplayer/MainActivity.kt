@@ -2468,14 +2468,16 @@ class MainActivity : Activity() {
             brandRow.gravity = Gravity.CENTER_VERTICAL
 
             val appIcon = ImageView(this)
-            appIcon.scaleType = ImageView.ScaleType.FIT_CENTER
-            try {
-                appIcon.setImageDrawable(applicationInfo.loadIcon(packageManager))
-            } catch (_: Exception) {
-                appIcon.setImageResource(R.mipmap.ic_launcher)
+            appIcon.scaleType = ImageView.ScaleType.CENTER_CROP
+            appIcon.setImageResource(R.drawable.ic_brand_header)
+            appIcon.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(6).toFloat())
+                }
             }
-            val iconLp = LinearLayout.LayoutParams(dp(26), dp(26))
-            iconLp.marginEnd = dp(8)
+            appIcon.clipToOutline = true
+            val iconLp = LinearLayout.LayoutParams(dp(24), dp(24))
+            iconLp.marginEnd = dp(5)
             brandRow.addView(appIcon, iconLp)
             val blinkAnim = android.animation.ObjectAnimator.ofFloat(appIcon, "alpha", 1f, 0.55f).apply {
                 duration = 1100L
@@ -2496,21 +2498,48 @@ class MainActivity : Activity() {
 
             val brand = RgbTextView(this)
             brand.text = "Love Player"
-            brand.textSize = 20f
+            brand.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 17f)
             brand.setTypeface(null, Typeface.BOLD)
             brand.setSingleLine(true)
             brand.ellipsize = android.text.TextUtils.TruncateAt.END
             brandRow.addView(brand, LinearLayout.LayoutParams(WC, WC))
 
             if (ProManager.isPaidPro(this)) {
-                val vipBadge = android.widget.ImageView(this).apply {
+                val vipBg = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(0xFF141418.toInt())
+                    setStroke(dp(1), 0xFFFFCA28.toInt())
+                }
+                val vipBadge = TextView(this).apply {
                     tag = "lp_vip_rgb_badge"
-                    setImageResource(R.drawable.ic_vip_badge)
-                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                    alpha = 0.92f
+                    text = "VIP"
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 10f)
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.08f
+                    setTextColor(0xFFFFD54F.toInt())
+                    includeFontPadding = false
+                    setSingleLine(true)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = vipBg
                     contentDescription = "VIP"
                 }
-                brandRow.addView(vipBadge, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                val vipGleam = android.animation.ObjectAnimator.ofFloat(vipBadge, "alpha", 1f, 0.72f).apply {
+                    duration = 1400L
+                    repeatMode = android.animation.ValueAnimator.REVERSE
+                    repeatCount = android.animation.ValueAnimator.INFINITE
+                    interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+                }
+                vipBadge.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        if (!vipGleam.isStarted) vipGleam.start()
+                    }
+                    override fun onViewDetachedFromWindow(v: View) {
+                        vipGleam.cancel()
+                        v.alpha = 1f
+                    }
+                })
+                brandRow.addView(vipBadge, LinearLayout.LayoutParams(WC, WC).apply {
                     marginStart = dp(5)
                     gravity = Gravity.CENTER_VERTICAL
                 })
@@ -2522,7 +2551,7 @@ class MainActivity : Activity() {
                 setColor(0x00000000)
                 setStroke(dp(1), 0x00000000)
             }
-            brandRow.setPadding(dp(4), dp(3), dp(8), dp(3))
+            brandRow.setPadding(dp(2), dp(3), dp(4), dp(3))
             brandRow.background = brandOutlineBg
             var brandFxAnim: android.animation.ValueAnimator? = null
             fun playBrandOutlineAnim(glow: Boolean) {
