@@ -114,34 +114,89 @@ object OfflineWhisperEngine {
             onReady()
             return
         }
+        val appCtx = activity.applicationContext
+        val taskId = "ai_whisper_download"
         cancelDownload = false
-        val d = activity.resources.displayMetrics.density
-        val pad = (20 * d).toInt()
-        val box = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
-        }
-        val statusTv = TextView(activity).apply {
-            text = "Downloading Offline AI Model (~75 MB)..."
-            textSize = 14f
-        }
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            isIndeterminate = false
-        }
-        box.addView(statusTv)
-        box.addView(bar)
+        val doneRef = java.util.concurrent.atomic.AtomicBoolean(false)
+        val hidden = java.util.concurrent.atomic.AtomicBoolean(false)
+        val curStatus = java.util.concurrent.atomic.AtomicReference("Downloading Offline AI Model (~75 MB)...")
+        val curOverall = java.util.concurrent.atomic.AtomicInteger(0)
+        val activeDlg = java.util.concurrent.atomic.AtomicReference<AlertDialog?>(null)
+        val activeStatusTv = java.util.concurrent.atomic.AtomicReference<TextView?>(null)
+        val activeBar = java.util.concurrent.atomic.AtomicReference<ProgressBar?>(null)
 
-        val dlg = AlertDialog.Builder(activity)
-            .setTitle("Offline AI Captions (Hindi + English)")
-            .setView(box)
-            .setCancelable(false)
-            .setNegativeButton("Cancel") { _, _ -> cancelDownload = true }
-            .show()
+        fun showDlDialog(hostAct: Activity) {
+            if (doneRef.get() || hostAct.isFinishing || hostAct.isDestroyed) return
+            mainHandler.post {
+                if (doneRef.get() || hostAct.isFinishing || hostAct.isDestroyed) return@post
+                try { activeDlg.get()?.let { if (it.isShowing) it.dismiss() } } catch (_: Throwable) {}
+                hidden.set(false)
+                val d = hostAct.resources.displayMetrics.density
+                val pad = (20 * d).toInt()
+                val box = LinearLayout(hostAct).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(pad, pad / 2, pad, pad / 2)
+                }
+                val statusTv = TextView(hostAct).apply {
+                    text = curStatus.get()
+                    textSize = 14f
+                }
+                val bar = ProgressBar(hostAct, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = curOverall.get().coerceIn(0, 100)
+                    isIndeterminate = false
+                }
+                box.addView(statusTv)
+                box.addView(bar)
+
+                val dlg = AlertDialog.Builder(hostAct)
+                    .setTitle("Offline AI Captions (Hindi + English)")
+                    .setView(box)
+                    .setCancelable(true)
+                    .setPositiveButton("Hide (Background)") { dialog, _ ->
+                        hidden.set(true)
+                        activeDlg.set(null)
+                        activeStatusTv.set(null)
+                        activeBar.set(null)
+                        dialog.dismiss()
+                        PlaybackErrorUi.show(
+                            hostAct,
+                            "Downloading AI model in background...",
+                            "लॉन्ग-प्रेस Love Player से देखें",
+                            0xFF38BDF8.toInt(),
+                            0xFFFACC15.toInt()
+                        )
+                    }
+                    .setNegativeButton("Cancel") { _, _ ->
+                        cancelDownload = true
+                        activeDlg.set(null)
+                        activeStatusTv.set(null)
+                        activeBar.set(null)
+                    }
+                    .create()
+                dlg.setOnCancelListener {
+                    hidden.set(true)
+                    activeDlg.set(null)
+                    activeStatusTv.set(null)
+                    activeBar.set(null)
+                }
+                activeStatusTv.set(statusTv)
+                activeBar.set(bar)
+                activeDlg.set(dlg)
+                dlg.show()
+            }
+        }
+
+        BgTaskHub.startOrUpdate(
+            taskId,
+            "AI Caption Model",
+            "Downloading ~75 MB",
+            0
+        ) { host -> showDlDialog(host) }
+        showDlDialog(activity)
 
         dlExec.execute {
-            val dir = modelDir(activity)
+            val dir = modelDir(appCtx)
             dir.mkdirs()
             var ok = true
             var errMsg = ""
@@ -153,9 +208,15 @@ object OfflineWhisperEngine {
                     val tmp = File(dir, "$name.tmp")
                     downloadFile(BASE_URL + name, tmp) { pct ->
                         val overall = ((idx * 100) + pct) / MODEL_FILES.size
+                        val msg = "Downloading (${idx + 1}/${MODEL_FILES.size}): $name ($pct%)"
+                        curStatus.set(msg)
+                        curOverall.set(overall)
+                        BgTaskHub.startOrUpdate(taskId, "AI Caption Model", "${idx + 1}/${MODEL_FILES.size} \u2022 $name", overall)
                         mainHandler.post {
-                            statusTv.text = "Downloading (${idx + 1}/${MODEL_FILES.size}): $name ($pct%)"
-                            bar.progress = overall
+                            if (!hidden.get() && activeDlg.get()?.isShowing == true) {
+                                activeStatusTv.get()?.text = msg
+                                activeBar.get()?.progress = overall
+                            }
                         }
                     }
                     if (!tmp.renameTo(target)) {
@@ -166,19 +227,27 @@ object OfflineWhisperEngine {
             } catch (t: Throwable) {
                 ok = false
                 errMsg = t.message ?: "Download failed"
+            } finally {
+                doneRef.set(true)
+                BgTaskHub.finish(taskId)
             }
             mainHandler.post {
-                try { dlg.dismiss() } catch (_: Throwable) {}
-                if (ok && isModelReady(activity)) {
-                    PlaybackErrorUi.show(
-                        activity,
-                        "Offline AI Ready",
-                        "ऑफलाइन AI मॉडल डाउनलोड हो गया",
-                        0xFF22C55E.toInt(),
-                        0xFFFACC15.toInt()
-                    )
+                try { activeDlg.get()?.let { if (it.isShowing) it.dismiss() } } catch (_: Throwable) {}
+                activeDlg.set(null)
+                activeStatusTv.set(null)
+                activeBar.set(null)
+                if (ok && isModelReady(appCtx)) {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        PlaybackErrorUi.show(
+                            activity,
+                            "Offline AI Ready",
+                            "ऑफलाइन AI मॉडल डाउनलोड हो गया",
+                            0xFF22C55E.toInt(),
+                            0xFFFACC15.toInt()
+                        )
+                    }
                     onReady()
-                } else if (!cancelDownload) {
+                } else if (!cancelDownload && !activity.isFinishing && !activity.isDestroyed) {
                     PlaybackErrorUi.show(
                         activity,
                         "AI Model Download Failed",

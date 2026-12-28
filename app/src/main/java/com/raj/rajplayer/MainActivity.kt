@@ -1810,31 +1810,99 @@ class MainActivity : Activity() {
             Engine.stopAll(this)
         }
 
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.HORIZONTAL
-        box.gravity = Gravity.CENTER_VERTICAL
-        box.setPadding(dp(20), dp(18), dp(20), dp(18))
-        val pb = android.widget.ProgressBar(this)
-        val msgTv = TextView(this)
-        msgTv.text = "Shredding 1/${uris.size}..."
-        msgTv.textSize = 14f
-        val mlp = LinearLayout.LayoutParams(0, WC, 1f)
-        mlp.marginStart = dp(14)
-        box.addView(pb)
-        box.addView(msgTv, mlp)
+        val appCtx = applicationContext
+        val taskId = "shred_${System.currentTimeMillis()}"
+        val hidden = java.util.concurrent.atomic.AtomicBoolean(false)
+        val doneRef = java.util.concurrent.atomic.AtomicBoolean(false)
+        val curMsg = java.util.concurrent.atomic.AtomicReference("Shredding 1/${uris.size}...")
+        val curPct = java.util.concurrent.atomic.AtomicInteger(0)
+        val activeDlg = java.util.concurrent.atomic.AtomicReference<AlertDialog?>(null)
+        val activeMsgTv = java.util.concurrent.atomic.AtomicReference<TextView?>(null)
+        val activeBar = java.util.concurrent.atomic.AtomicReference<android.widget.ProgressBar?>(null)
 
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Permanent Shredding...")
-            .setView(box)
-            .setCancelable(false)
-            .show()
+        fun showShredDialog(hostAct: android.app.Activity) {
+            if (doneRef.get() || hostAct.isFinishing || hostAct.isDestroyed) return
+            ui.post {
+                if (doneRef.get() || hostAct.isFinishing || hostAct.isDestroyed) return@post
+                try { activeDlg.get()?.let { if (it.isShowing) it.dismiss() } } catch (_: Exception) {}
+                hidden.set(false)
+                val dens = hostAct.resources.displayMetrics.density
+                fun dpx(v: Int) = (v * dens).toInt()
+                val box = LinearLayout(hostAct).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpx(20), dpx(18), dpx(20), dpx(12))
+                }
+                val msgTv = TextView(hostAct).apply {
+                    text = curMsg.get()
+                    textSize = 14f
+                    setPadding(0, 0, 0, dpx(10))
+                }
+                val pb = android.widget.ProgressBar(hostAct, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    if (uris.size <= 1) {
+                        isIndeterminate = true
+                    } else {
+                        isIndeterminate = false
+                        max = 100
+                        progress = curPct.get().coerceIn(0, 100)
+                    }
+                }
+                box.addView(msgTv)
+                box.addView(pb, LinearLayout.LayoutParams(MP, WC))
+
+                val d = AlertDialog.Builder(hostAct)
+                    .setTitle("Permanent Shredding...")
+                    .setView(box)
+                    .setCancelable(true)
+                    .setPositiveButton("Hide (Background)") { dialog, _ ->
+                        hidden.set(true)
+                        activeDlg.set(null)
+                        activeMsgTv.set(null)
+                        activeBar.set(null)
+                        dialog.dismiss()
+                        android.widget.Toast.makeText(appCtx, "Deleting in background... Long-press Love Player to view.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    .create()
+                d.setOnCancelListener {
+                    hidden.set(true)
+                    activeDlg.set(null)
+                    activeMsgTv.set(null)
+                    activeBar.set(null)
+                    android.widget.Toast.makeText(appCtx, "Deleting in background... Long-press Love Player to view.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                activeMsgTv.set(msgTv)
+                activeBar.set(pb)
+                activeDlg.set(d)
+                d.show()
+            }
+        }
+
+        fun updateShredStatus(text: String, pct: Int) {
+            curMsg.set(text)
+            curPct.set(pct)
+            BgTaskHub.startOrUpdate(taskId, "Shredding Files", text, if (uris.size <= 1) -1 else pct)
+            ui.post {
+                if (!hidden.get() && activeDlg.get()?.isShowing == true) {
+                    activeMsgTv.get()?.text = text
+                    if (uris.size > 1) activeBar.get()?.progress = pct.coerceIn(0, 100)
+                }
+            }
+        }
+
+        BgTaskHub.startOrUpdate(
+            taskId,
+            "Shredding Files",
+            "1/${uris.size}",
+            if (uris.size <= 1) -1 else 0
+        ) { host -> showShredDialog(host) }
+        showShredDialog(this)
 
         Thread {
             var shredded = 0
             val fallback = ArrayList<Uri>()
+            try {
             for ((idx, u) in uris.withIndex()) {
                 val label = "File ${idx + 1}/${uris.size}"
-                ui.post { msgTv.text = "$label • Starting..." }
+                updateShredStatus("$label \u2022 Starting...", ((idx * 100) / uris.size).coerceIn(0, 99))
                 var path: String? = if (u.scheme == "file") u.path else null
                 if (path.isNullOrBlank()) {
                     try {
@@ -1846,7 +1914,7 @@ class MainActivity : Activity() {
                 var ok = false
                 if (!path.isNullOrBlank()) {
                     val f = java.io.File(path!!)
-                    ok = shredSingleFile(f) { st -> ui.post { msgTv.text = "$label • $st" } }
+                    ok = shredSingleFile(f) { st -> updateShredStatus("$label \u2022 $st", ((idx * 100) / uris.size).coerceIn(0, 99)) }
                     if (ok) {
                         try { contentResolver.delete(u, null, null) } catch (_: Exception) {}
                         try { android.media.MediaScannerConnection.scanFile(this, arrayOf(path), null, null) } catch (_: Exception) {}
@@ -1860,19 +1928,24 @@ class MainActivity : Activity() {
                     fallback.add(u)
                 }
             }
+            } finally {
+                doneRef.set(true)
+                BgTaskHub.finish(taskId)
+            }
             ui.post {
-                try { dlg.dismiss() } catch (_: Exception) {}
+                try { activeDlg.get()?.let { if (it.isShowing) it.dismiss() } } catch (_: Exception) {}
+                activeDlg.set(null); activeMsgTv.set(null); activeBar.set(null)
                 if (fallback.isEmpty()) {
                     selected.clear()
                     selectMode = false
                     dirty = true
                     toast("Permanently shredded $shredded file(s)")
-                    showHome()
+                    if (!isFinishing && !isDestroyed) showHome()
                 } else {
                     selected.clear()
                     selected.addAll(fallback.map { it.toString() })
                     if (shredded > 0) toast("Shredded $shredded, ${fallback.size} need system delete")
-                    doDelete()
+                    if (!isFinishing && !isDestroyed) doDelete()
                 }
             }
         }.start()
@@ -2605,6 +2678,9 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                 })
             }
+            brandRow.findViewWithTag<View>("lp_vip_rgb_badge")?.let {
+                BgTaskHub.bindPulseView(it)
+            }
             brandRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
             val brandOutlineBg = android.graphics.drawable.GradientDrawable().apply {
@@ -2665,10 +2741,18 @@ class MainActivity : Activity() {
                 if (paidNow) {
                     featsList.add("Logout License (Switch Plan)")
                 }
+                val bgTaskIdx = if (BgTaskHub.hasActive()) {
+                    featsList.add(BgTaskHub.summaryLabel())
+                    featsList.lastIndex
+                } else -1
                 AlertDialog.Builder(this)
                     .setTitle("Love Player Options")
                     .setItems(featsList.toTypedArray()) { _, which ->
-                        when (which) {
+                        if (which == bgTaskIdx) {
+                        BgTaskHub.openPopup(this)
+                        return@setItems
+                    }
+                    when (which) {
                             0 -> streamDialog()
                             1 -> {
                                 selectMode = true
@@ -2961,7 +3045,12 @@ class MainActivity : Activity() {
         lv.divider = null
         lv.isVerticalScrollBarEnabled = false
         lv.isFastScrollEnabled = true
-        lv.isFastScrollAlwaysVisible = items.size > 12
+        lv.isFastScrollAlwaysVisible = false
+        lv.isVerticalScrollBarEnabled = true
+        lv.isScrollbarFadingEnabled = true
+        lv.scrollBarFadeDuration = 350
+        lv.scrollBarDefaultDelayBeforeFade = 450
+        lv.scrollBarSize = dp(10)
         lv.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         lv.setFriction(android.view.ViewConfiguration.getScrollFriction() * 0.65f)
         curListView = lv

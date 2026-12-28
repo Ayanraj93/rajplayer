@@ -37,6 +37,7 @@ import java.util.concurrent.Executors
 object AdManager {
     private const val DOCK_TAG = "lp_ad_dock_v3"
     private const val PAUSE_TAG = "lp_pause_ad_v1"
+    private const val PLAYER_TOP_TAG = "lp_player_top_ad_v1"
     private const val PREF_AD_STATE = "lp_ad_state_v1"
     private const val KEY_LAUNCH_COUNT = "launch_count"
 
@@ -87,6 +88,11 @@ object AdManager {
     private var pauseBannerDismissed = false
     private var pauseBannerWrapRef = WeakReference<FrameLayout?>(null)
     private var pauseAdViewRef = WeakReference<AdView?>(null)
+    private var portraitTopBannerWrapRef = WeakReference<FrameLayout?>(null)
+    private var portraitTopAdViewRef = WeakReference<AdView?>(null)
+    private var portraitTopBannerLoaded = false
+    private var portraitTopWantVisible = false
+    private var lastPortraitTopLoadAttemptMs = 0L
 
     private fun statePrefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREF_AD_STATE, Context.MODE_PRIVATE)
@@ -444,12 +450,14 @@ object AdManager {
         if (videoDurationMs > 0L) currentVideoDurationMs = videoDurationMs
         if (!canShowAdsNow(activity)) {
             hidePauseBanner()
+            hidePortraitTopBanner()
             return
         }
         if (isAudioMode || isPip) {
             lastTickElapsedMs = 0L
             pausedSinceMs = 0L
             hidePauseBanner()
+            hidePortraitTopBanner()
             return
         }
 
@@ -484,6 +492,10 @@ object AdManager {
 
     private fun showPauseBanner(activity: Activity) {
         if (!canShowAdsNow(activity) || AdBlockGuard.isBlocked() || midrollShowing) return
+        if (isPortraitTopBannerShowing()) {
+            hidePauseBanner()
+            return
+        }
         val existing = pauseBannerWrapRef.get()
         if (existing != null && existing.parent != null) {
             if (existing.visibility != View.VISIBLE) {
@@ -565,6 +577,136 @@ object AdManager {
         pauseBannerWrapRef = WeakReference(null)
     }
 
+    private fun isPortraitTopBannerShowing(): Boolean {
+        val wrap = portraitTopBannerWrapRef.get() ?: return false
+        return portraitTopWantVisible && portraitTopBannerLoaded &&
+            wrap.parent != null && wrap.visibility == View.VISIBLE
+    }
+
+    fun syncPortraitTopBanner(activity: Activity, show: Boolean, topMarginPx: Int) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (!show || !canShowAdsNow(activity) || AdBlockGuard.isBlocked() || midrollShowing) {
+            hidePortraitTopBanner()
+            return
+        }
+        portraitTopWantVisible = true
+        hidePauseBanner()
+
+        val existing = portraitTopBannerWrapRef.get()
+        if (existing != null && existing.parent != null && existing.context === activity) {
+            val lp = existing.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null && lp.topMargin != topMarginPx) {
+                lp.topMargin = topMarginPx
+                existing.layoutParams = lp
+            }
+            if (portraitTopBannerLoaded) {
+                if (existing.visibility != View.VISIBLE) {
+                    existing.visibility = View.VISIBLE
+                    try { portraitTopAdViewRef.get()?.resume() } catch (_: Exception) {}
+                }
+            } else {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastPortraitTopLoadAttemptMs >= 60_000L) {
+                    lastPortraitTopLoadAttemptMs = now
+                    try { portraitTopAdViewRef.get()?.loadAd(AdRequest.Builder().build()) } catch (_: Throwable) {}
+                }
+            }
+            return
+        }
+
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        destroyPortraitTopBanner()
+        content.findViewWithTag<View>(PLAYER_TOP_TAG)?.let { content.removeView(it) }
+        portraitTopWantVisible = true
+        portraitTopBannerLoaded = false
+
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+
+        val wrap = FrameLayout(activity).apply {
+            tag = PLAYER_TOP_TAG
+            visibility = View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(0xCC0B0F16.toInt())
+                setStroke(dp(1), 0x33FFFFFF)
+            }
+        }
+        val adView = AdView(activity).apply {
+            setAdSize(AdSize.BANNER)
+            adUnitId = MonetizationConfig.ADMOB_BANNER_ID
+            adListener = object : AdListener() {
+                override fun onAdLoaded() {
+                    portraitTopBannerLoaded = true
+                    AdBlockGuard.reportAdLoaded()
+                    if (portraitTopWantVisible && canShowAdsNow(activity) && !midrollShowing &&
+                        !activity.isFinishing && !activity.isDestroyed
+                    ) {
+                        hidePauseBanner()
+                        wrap.visibility = View.VISIBLE
+                        try { resume() } catch (_: Exception) {}
+                    } else {
+                        wrap.visibility = View.GONE
+                        try { pause() } catch (_: Exception) {}
+                    }
+                }
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                    portraitTopBannerLoaded = false
+                    wrap.visibility = View.GONE
+                    AdBlockGuard.reportAdFailed(error.code)
+                }
+            }
+        }
+        wrap.addView(
+            adView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            topMargin = topMarginPx
+        }
+        content.addView(wrap, lp)
+        portraitTopBannerWrapRef = WeakReference(wrap)
+        portraitTopAdViewRef = WeakReference(adView)
+        lastPortraitTopLoadAttemptMs = SystemClock.elapsedRealtime()
+        try { adView.loadAd(AdRequest.Builder().build()) } catch (_: Throwable) {}
+    }
+
+    fun pausePortraitTopBanner() {
+        try { portraitTopAdViewRef.get()?.pause() } catch (_: Exception) {}
+    }
+
+    private fun hidePortraitTopBanner() {
+        portraitTopWantVisible = false
+        val wrap = portraitTopBannerWrapRef.get() ?: return
+        if (wrap.visibility != View.GONE) {
+            wrap.visibility = View.GONE
+        }
+        try { portraitTopAdViewRef.get()?.pause() } catch (_: Exception) {}
+    }
+
+    private fun destroyPortraitTopBanner() {
+        portraitTopWantVisible = false
+        portraitTopBannerLoaded = false
+        lastPortraitTopLoadAttemptMs = 0L
+        try {
+            portraitTopAdViewRef.get()?.destroy()
+            val wrap = portraitTopBannerWrapRef.get()
+            (wrap?.parent as? ViewGroup)?.removeView(wrap)
+        } catch (_: Exception) {}
+        portraitTopAdViewRef = WeakReference(null)
+        portraitTopBannerWrapRef = WeakReference(null)
+    }
+
     fun markVideoExited() {
         exitCount++
         pendingInterstitial = true
@@ -582,6 +724,7 @@ object AdManager {
         pausedSinceMs = 0L
         pauseBannerDismissed = false
         destroyPauseBanner()
+        destroyPortraitTopBanner()
     }
 
     fun showPendingInterstitial(activity: Activity) {

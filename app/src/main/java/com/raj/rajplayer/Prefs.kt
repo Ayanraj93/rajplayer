@@ -129,15 +129,17 @@ object Prefs {
     fun atomicOn(c: Context): Boolean = p(c).getBoolean("atomic_on", true)
     fun setAtomicOn(c: Context, v: Boolean) { p(c).edit().putBoolean("atomic_on", v).apply() }
 
-    fun videoMarginAnim(c: Context): Boolean = p(c).getBoolean("vmargin_anim", true)
+    fun videoMarginAnim(c: Context): Boolean = p(c).getBoolean("vmargin_anim", false)
     fun setVideoMarginAnim(c: Context, v: Boolean) { p(c).edit().putBoolean("vmargin_anim", v).apply() }
 
     // 0.5x .. 6.0x
     fun atomSpeed(c: Context): Float = p(c).getFloat("atom_speed", 1f).coerceIn(0.5f, 6f)
     fun setAtomSpeed(c: Context, v: Float) { p(c).edit().putFloat("atom_speed", v.coerceIn(0.5f, 6f)).apply() }
 
-    fun rgbBorder(c: Context): Boolean = p(c).getBoolean("rgb_border", false)
+    fun rgbBorder(c: Context): Boolean = p(c).getBoolean("rgb_border", true)
     fun setRgbBorder(c: Context, v: Boolean) { p(c).edit().putBoolean("rgb_border", v).apply() }
+    fun playerRgbBorder(c: Context): Boolean = p(c).getBoolean("player_rgb_border", false)
+    fun setPlayerRgbBorder(c: Context, v: Boolean) { p(c).edit().putBoolean("player_rgb_border", v).apply() }
 
     // ---- video behaviour ----
     fun autoOrient(c: Context): Boolean = p(c).getBoolean("auto_orient", true)

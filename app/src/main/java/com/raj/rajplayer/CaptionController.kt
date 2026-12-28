@@ -523,10 +523,17 @@ object CaptionController {
             setBackgroundDrawableResource(android.R.color.transparent)
             setLayout((activity.resources.displayMetrics.widthPixels * 0.88f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        BgTaskHub.startOrUpdate(
+            "offline_hindi_pack",
+            "Offline Hindi Pack",
+            "Downloading ~30 MB",
+            -1
+        ) { host -> showOfflinePackProgressDialog(host, onStateChanged) }
         progressDialog.show()
         mainHandler.post(tickRun)
 
         OfflineSubtitleTranslator.downloadHindiPack { ok, msg ->
+            BgTaskHub.finish("offline_hindi_pack")
             if (ok) mainHandler.post { onOfflinePackActivated(activity) }
             mainHandler.post {
                 timerAlive = false

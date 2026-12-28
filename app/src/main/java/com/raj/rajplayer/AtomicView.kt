@@ -279,10 +279,18 @@ class AtomicView(ctx: Context, private val forVideo: Boolean = false) : View(ctx
         val pulse = 0.5f + 0.5f * sin(time * 2f)
         for (n in nodes) {
             val c = colorAt(n.x)
-            nodePaint.color = withAlpha(c, (maxAlpha * 0.35f).toInt())
-            canvas.drawCircle(n.x, n.y, (5f + 2f * pulse) * d, nodePaint)
-            nodePaint.color = withAlpha(c, (maxAlpha * 1.4f).toInt())
-            canvas.drawCircle(n.x, n.y, 2.2f * d, nodePaint)
+            // Outer soft neon glow halo
+            nodePaint.color = withAlpha(c, (maxAlpha * (0.28f + 0.14f * pulse)).toInt())
+            canvas.drawCircle(n.x, n.y, (10.5f + 3.5f * pulse) * d, nodePaint)
+            // Mid bright glow halo
+            nodePaint.color = withAlpha(c, (maxAlpha * (0.58f + 0.18f * pulse)).toInt())
+            canvas.drawCircle(n.x, n.y, (5.8f + 2.0f * pulse) * d, nodePaint)
+            // Crisp bright core dot
+            nodePaint.color = withAlpha(c, (maxAlpha * 1.95f).toInt())
+            canvas.drawCircle(n.x, n.y, 2.6f * d, nodePaint)
+            // Subtle white spark center for diamond shine
+            nodePaint.color = withAlpha(Color.WHITE, (110 + 90 * pulse).toInt())
+            canvas.drawCircle(n.x, n.y, 1.15f * d, nodePaint)
         }
         canvas.restoreToCount(save)
     }
@@ -368,10 +376,10 @@ class RgbBorderView(ctx: Context) : View(ctx) {
         val rad = 26f * d
         r.set(sw / 2f, sw / 2f, width - sw / 2f, height - sw / 2f)
         glow.strokeWidth = sw * 5f
-        glow.alpha = 35
+        glow.alpha = 175
         canvas.drawRoundRect(r, rad, rad, glow)
         glow.strokeWidth = sw * 2.5f
-        glow.alpha = 80
+        glow.alpha = 175
         canvas.drawRoundRect(r, rad, rad, glow)
         line.strokeWidth = sw
         canvas.drawRoundRect(r, rad, rad, line)

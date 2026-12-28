@@ -277,6 +277,7 @@ open class PlayerActivity : Activity() {
                 pauseAction = { if (Engine.isPlaying()) Engine.toggle(this@PlayerActivity) },
                 resumeAction = { if (!Engine.isPlaying()) Engine.toggle(this@PlayerActivity) }
             )
+            syncPortraitTopBanner()
             ui.postDelayed(this, if (rate > 2f) 800L else 500L)
         }
     }
@@ -437,6 +438,86 @@ open class PlayerActivity : Activity() {
         }
     }
 
+    private fun findVideoSurfaceViewIn(vg: android.view.ViewGroup): View? {
+        for (i in 0 until vg.childCount) {
+            val c = vg.getChildAt(i)
+            if (c is android.view.SurfaceView || c is android.view.TextureView) return c
+            if (c is android.view.ViewGroup) {
+                val found = findVideoSurfaceViewIn(c)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun syncPortraitTopBanner() {
+        val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val scaleName = scaleNames.getOrNull(scaleIdx) ?: "Fit"
+        if (!isPortrait || audioMode || isInPictureInPictureMode || zoom > 1.05f ||
+            scaleName == "Screen" || scaleName == "Fill" ||
+            !Engine.active || Engine.items.isEmpty()
+        ) {
+            AdManager.syncPortraitTopBanner(this, false, 0)
+            return
+        }
+        val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: run {
+            AdManager.syncPortraitTopBanner(this, false, 0)
+            return
+        }
+        if (content.width <= 0 || content.height <= 0 || !::topBar.isInitialized || !::layout.isInitialized) {
+            AdManager.syncPortraitTopBanner(this, false, 0)
+            return
+        }
+
+        val cLoc = IntArray(2)
+        val tLoc = IntArray(2)
+        content.getLocationInWindow(cLoc)
+        topBar.getLocationInWindow(tLoc)
+        val topBarBottom = (tLoc[1] - cLoc[1]) + topBar.height
+        val containerW = content.width.toFloat()
+        val containerH = content.height.toFloat()
+
+        // Actual resized SurfaceView/TextureView top edge (covers Fit, 16:9, 4:3, Orig, etc.)
+        var videoTop = -1f
+        val sv = findVideoSurfaceViewIn(layout)
+        if (sv != null && sv.isShown && sv.height > 0 && sv.height < content.height - dp(16)) {
+            val vLoc = IntArray(2)
+            sv.getLocationInWindow(vLoc)
+            videoTop = (vLoc[1] - cLoc[1]).toFloat()
+        }
+
+        // Fallback from video dimensions when surface matches parent
+        if (videoTop < 0f) {
+            val info = VideoInfo.cached(Engine.cur())
+            val aspect = when (scaleName) {
+                "16:9" -> 16f / 9f
+                "4:3" -> 4f / 3f
+                else -> if (info != null && info.w > 0 && info.h > 0) {
+                    if (info.rot == 90 || info.rot == 270) info.h.toFloat() / info.w.toFloat()
+                    else info.w.toFloat() / info.h.toFloat()
+                } else {
+                    if (videoPortrait) 9f / 16f else 16f / 9f
+                }
+            }
+            if (aspect < 1.15f) {
+                AdManager.syncPortraitTopBanner(this, false, 0)
+                return
+            }
+            val renderedH = (containerW / aspect).coerceAtMost(containerH)
+            videoTop = (containerH - renderedH) / 2f
+        }
+
+        val availGap = videoTop - topBarBottom
+        val estBannerH = dp(58) // 50dp AdSize.BANNER + 8dp padding
+        val minGapNeeded = estBannerH + dp(28)
+        if (availGap < minGapNeeded) {
+            AdManager.syncPortraitTopBanner(this, false, 0)
+            return
+        }
+        val topMarginPx = topBarBottom + ((availGap - estBannerH) * 0.45f).toInt().coerceAtLeast(dp(12))
+        AdManager.syncPortraitTopBanner(this, true, topMarginPx)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (audioMode) {
@@ -448,6 +529,7 @@ open class PlayerActivity : Activity() {
         updateResumeBarPosition()
         resetZoom()
         hideBars()
+        findViewById<View>(android.R.id.content)?.post { syncPortraitTopBanner() }
     }
 
     private fun stopMsgRgbAnim() {
@@ -1105,6 +1187,7 @@ open class PlayerActivity : Activity() {
             "Picture-in-Picture",
             "Convert to Audio (MP3, M4A...)",
             "Margin Animation: " + onOff(Prefs.videoMarginAnim(this)) + ProManager.proTag(this),
+            "RGB Border: " + onOff(Prefs.playerRgbBorder(this)) + ProManager.proTag(this),
             "Auto-rotate to match video: " + onOff(Prefs.autoOrient(this)),
             "Allow Background (Battery)"
         )
@@ -1136,12 +1219,16 @@ open class PlayerActivity : Activity() {
                     15 -> Hooks.convert(this@PlayerActivity, listOf(Engine.cur()), listOf(Engine.title), null)
                     16 -> if (Prefs.videoMarginAnim(this@PlayerActivity)) toggleMargin() else ProManager.requirePro(this@PlayerActivity, "Margin Animation") { toggleMargin() }
                     17 -> {
+                        if (Prefs.playerRgbBorder(this@PlayerActivity)) togglePlayerRgbBorder()
+                        else ProManager.requirePro(this@PlayerActivity, "Player RGB Border") { togglePlayerRgbBorder() }
+                    }
+                    18 -> {
                         Prefs.setAutoOrient(this@PlayerActivity, !Prefs.autoOrient(this@PlayerActivity))
                         if (Prefs.autoOrient(this@PlayerActivity)) Orient.setFor(this@PlayerActivity, Engine.cur()) { videoPortrait = it }
                         else requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         showMsg("Auto-rotate " + onOff(Prefs.autoOrient(this@PlayerActivity)))
                     }
-                    18 -> Power.request(this@PlayerActivity)
+                    19 -> Power.request(this@PlayerActivity)
                     else -> {}
                 }
             }
@@ -1215,6 +1302,48 @@ open class PlayerActivity : Activity() {
                 override fun onChildViewRemoved(parent: android.view.View?, child: android.view.View?) {}
             })
         }
+    }
+
+    private var playerRgbBorderView: RgbBorderView? = null
+    private var overBrightView: View? = null
+
+    private fun applyOverBrightnessOverlay(brightValue: Float) {
+        val ov = overBrightView ?: run {
+            val v = View(this).apply {
+                setBackgroundColor(android.graphics.Color.WHITE)
+                alpha = 0f
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val rootView = findViewById<android.view.ViewGroup>(android.R.id.content)
+            rootView?.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            overBrightView = v
+            v
+        }
+        val extra = if (brightValue > 1f) ((brightValue - 1f) * 0.42f).coerceIn(0f, 0.42f) else 0f
+        ov.alpha = extra
+    }
+
+    private fun applyPlayerRgbBorder() {
+        val want = Prefs.playerRgbBorder(this)
+        val rootView = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+        if (want) {
+            if (playerRgbBorderView == null) {
+                val rb = RgbBorderView(this)
+                rootView.addView(rb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                playerRgbBorderView = rb
+            }
+            playerRgbBorderView?.visibility = View.VISIBLE
+        } else {
+            playerRgbBorderView?.visibility = View.GONE
+        }
+    }
+
+    private fun togglePlayerRgbBorder() {
+        Prefs.setPlayerRgbBorder(this, !Prefs.playerRgbBorder(this))
+        applyPlayerRgbBorder()
+        showMsg("RGB Border " + onOff(Prefs.playerRgbBorder(this)))
     }
 
     private fun toggleMargin() {
@@ -1592,16 +1721,21 @@ open class PlayerActivity : Activity() {
                     seekTarget = (seekTarget - (dx * 100f).toLong()).coerceIn(0L, len)
                     showMsg(fmt(seekTarget) + " / " + fmt(len), 0xFFFF66A3.toInt())
                 } else if (gMode == 1) {
-                    brightCur = (brightCur + dy / hgt * 1.5f).coerceIn(0.02f, 1f)
+                    brightCur = (brightCur + dy / hgt * 2.0f).coerceIn(0.02f, 2f)
                     val lp = window.attributes
-                    lp.screenBrightness = brightCur
+                    lp.screenBrightness = brightCur.coerceAtMost(1f)
                     window.attributes = lp
-                    showRgbGlowMsg("Brightness " + Math.round(brightCur * 100) + "%")
+                    applyOverBrightnessOverlay(brightCur)
+                    val pct = Math.round(brightCur * 100)
+                    showRgbGlowMsg(if (pct > 100) "Brightness $pct% (Boost)" else "Brightness $pct%")
                 } else if (gMode == 2) {
-                    volCur = (volCur + dy / hgt * 1.5f).coerceIn(0f, 1f)
+                    volCur = (volCur + dy / hgt * 2.0f).coerceIn(0f, 2f)
                     val mx = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(volCur * mx), 0)
-                    showRgbGlowMsg("Volume " + Math.round(volCur * 100) + "%")
+                    val sysRatio = volCur.coerceAtMost(1f)
+                    audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(sysRatio * mx), 0)
+                    val pct = Math.round(volCur * 100)
+                    Engine.boostProcessor.setBoostPercent(if (pct > 100) pct else 100)
+                    showRgbGlowMsg(if (pct > 100) "Volume $pct% (Boost)" else "Volume $pct%")
                 }
                 return true
             }
@@ -1714,6 +1848,7 @@ open class PlayerActivity : Activity() {
         root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
+        applyPlayerRgbBorder()
         if (Prefs.videoMarginAnim(this) && Prefs.themeMode(this) != "none") {
             val av = AtomicView(this, true)
             atomic = av
@@ -2011,6 +2146,7 @@ open class PlayerActivity : Activity() {
             b.text = scaleNames[scaleIdx]
             showMsg("Screen: " + scaleNames[scaleIdx])
             resetZoom()
+            layout.post { syncPortraitTopBanner() }
             showControls()
         }
         scaleBtn.background = android.graphics.drawable.GradientDrawable().apply {
@@ -2509,6 +2645,7 @@ open class PlayerActivity : Activity() {
     }
 
     override fun onPause() {
+        AdManager.pausePortraitTopBanner()
         Engine.playerForeground = false
         stopMsgRgbAnim()
         stopControlAnimations()

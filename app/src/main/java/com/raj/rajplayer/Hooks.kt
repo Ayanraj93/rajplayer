@@ -197,121 +197,198 @@ object Hooks {
         val d = a.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
 
-        val box = android.widget.LinearLayout(a).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(10))
-        }
-        val msgTv = android.widget.TextView(a).apply {
-            text = "Preparing Ultra-Fast $format conversion..."
-            textSize = 13.5f
-            setTextColor(android.graphics.Color.WHITE)
-            setPadding(0, 0, 0, dp(12))
-        }
-        val bar = android.widget.ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = uris.size * 1000
-            progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF00E676.toInt())
-        }
-        val pctTv = android.widget.TextView(a).apply {
-            text = "0%  \u2022  Tap Hide to run in background"
-            textSize = 11.5f
-            setTextColor(0xFF94A3B8.toInt())
-            setPadding(0, dp(8), 0, 0)
-        }
-        box.addView(msgTv)
-        box.addView(bar, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-        box.addView(pctTv)
+        val taskId = "audio_convert_${System.currentTimeMillis()}"
+        val mainUi = android.os.Handler(android.os.Looper.getMainLooper())
+        val activeHost = java.util.concurrent.atomic.AtomicReference<android.app.Activity?>(null)
+        val activeDlg = java.util.concurrent.atomic.AtomicReference<AlertDialog?>(null)
+        val activeMsgTv = java.util.concurrent.atomic.AtomicReference<android.widget.TextView?>(null)
+        val activeBar = java.util.concurrent.atomic.AtomicReference<android.widget.ProgressBar?>(null)
+        val activePctTv = java.util.concurrent.atomic.AtomicReference<android.widget.TextView?>(null)
+        val curMsg = java.util.concurrent.atomic.AtomicReference("Preparing Ultra-Fast $format conversion...")
+        val curPct = java.util.concurrent.atomic.AtomicReference("0%  \u2022  Tap Hide to run in background")
+        val curProgress = java.util.concurrent.atomic.AtomicInteger(0)
+        val maxProgress = uris.size * 1000
+        val doneRef = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        val dlg = AlertDialog.Builder(a)
-            .setTitle("Converting to $format")
-            .setView(box)
-            .setCancelable(true)
-            .setPositiveButton("Hide (Background)") { dialog, _ ->
-                hidden.set(true)
-                dialog.dismiss()
-                Toast.makeText(appCtx, "Converting in background... we'll notify when done.", Toast.LENGTH_SHORT).show()
+        fun showConvDialog(hostAct: android.app.Activity) {
+            if (doneRef.get() || hostAct.isFinishing || hostAct.isDestroyed) return
+            mainUi.post {
+                if (doneRef.get() || hostAct.isFinishing || hostAct.isDestroyed) return@post
+                try { activeDlg.get()?.let { if (it.isShowing) it.dismiss() } } catch (_: Exception) {}
+                hidden.set(false)
+                val dens = hostAct.resources.displayMetrics.density
+                fun dpx(v: Int) = (v * dens).toInt()
+                val box = android.widget.LinearLayout(hostAct).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding(dpx(20), dpx(16), dpx(20), dpx(10))
+                }
+                val msgTv = android.widget.TextView(hostAct).apply {
+                    text = curMsg.get()
+                    textSize = 13.5f
+                    setTextColor(android.graphics.Color.WHITE)
+                    setPadding(0, 0, 0, dpx(12))
+                }
+                val bar = android.widget.ProgressBar(hostAct, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = maxProgress
+                    progress = curProgress.get()
+                    progressTintList = android.content.res.ColorStateList.valueOf(0xFF00E676.toInt())
+                }
+                val pctTv = android.widget.TextView(hostAct).apply {
+                    text = curPct.get()
+                    textSize = 11.5f
+                    setTextColor(0xFF94A3B8.toInt())
+                    setPadding(0, dpx(8), 0, 0)
+                }
+                box.addView(msgTv)
+                box.addView(bar, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+                box.addView(pctTv)
+
+                val d = AlertDialog.Builder(hostAct)
+                    .setTitle("Converting to $format")
+                    .setView(box)
+                    .setCancelable(true)
+                    .setPositiveButton("Hide (Background)") { dialog, _ ->
+                        hidden.set(true)
+                        activeDlg.set(null)
+                        activeMsgTv.set(null)
+                        activeBar.set(null)
+                        activePctTv.set(null)
+                        dialog.dismiss()
+                        Toast.makeText(appCtx, "Converting in background... Long-press Love Player to view.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancel") { dialog, _ ->
+                        cancelled.set(true)
+                        activeDlg.set(null)
+                        activeMsgTv.set(null)
+                        activeBar.set(null)
+                        activePctTv.set(null)
+                        dialog.dismiss()
+                        Toast.makeText(appCtx, "Cancelling conversion...", Toast.LENGTH_SHORT).show()
+                    }
+                    .create()
+                d.setOnCancelListener {
+                    hidden.set(true)
+                    activeDlg.set(null)
+                    activeMsgTv.set(null)
+                    activeBar.set(null)
+                    activePctTv.set(null)
+                    Toast.makeText(appCtx, "Converting in background... Long-press Love Player to view.", Toast.LENGTH_SHORT).show()
+                }
+                activeHost.set(hostAct)
+                activeMsgTv.set(msgTv)
+                activeBar.set(bar)
+                activePctTv.set(pctTv)
+                activeDlg.set(d)
+                d.show()
+                d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xF2101622.toInt()))
             }
-            .setNegativeButton("Cancel") { dialog, _ ->
-                cancelled.set(true)
-                dialog.dismiss()
-                Toast.makeText(appCtx, "Cancelling conversion...", Toast.LENGTH_SHORT).show()
-            }
-            .create()
-        dlg.setOnCancelListener {
-            hidden.set(true)
-            Toast.makeText(appCtx, "Converting in background...", Toast.LENGTH_SHORT).show()
         }
-        dlg.show()
-        dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xF2101622.toInt()))
+
+        BgTaskHub.startOrUpdate(
+            taskId,
+            "Converting to $format",
+            "${uris.size} file(s)",
+            0
+        ) { host -> showConvDialog(host) }
+        showConvDialog(a)
 
         conversionExecutor.execute {
             try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE) } catch (_: Throwable) {}
             var success = 0
             val errors = ArrayList<String>()
-            for (index in uris.indices) {
-                if (cancelled.get()) break
-                val name = names.getOrNull(index) ?: "video_${index + 1}"
-                var lastFileProgress = -1
-                if (!hidden.get()) {
-                    a.runOnUiThread {
-                        if (dlg.isShowing) {
-                            bar.progress = index * 1000
-                            msgTv.text = "Converting ${index + 1}/${uris.size} to $format\n$name"
-                            pctTv.text = "0%  \u2022  Ultra-Fast engine"
+            try {
+                for (index in uris.indices) {
+                    if (cancelled.get()) break
+                    val name = names.getOrNull(index) ?: "video_${index + 1}"
+                    var lastFileProgress = -1
+                    val startProg = index * 1000
+                    val startOvPct = if (maxProgress > 0) ((startProg * 100) / maxProgress).coerceIn(0, 99) else 0
+                    val startMsg = "Converting ${index + 1}/${uris.size} to $format\n$name"
+                    val startPct = "0%  \u2022  Ultra-Fast engine"
+                    curProgress.set(startProg)
+                    curMsg.set(startMsg)
+                    curPct.set(startPct)
+                    BgTaskHub.startOrUpdate(taskId, "Converting to $format", "${index + 1}/${uris.size} \u2022 $name", startOvPct)
+                    if (!hidden.get()) {
+                        mainUi.post {
+                            if (activeDlg.get()?.isShowing == true) {
+                                activeBar.get()?.progress = startProg
+                                activeMsgTv.get()?.text = startMsg
+                                activePctTv.get()?.text = startPct
+                            }
                         }
                     }
-                }
 
-                val onFileProgress: (Int) -> Unit = { percent ->
-                    val safePercent = percent.coerceIn(0, 99)
-                    if (safePercent != lastFileProgress) {
-                        lastFileProgress = safePercent
-                        if (!hidden.get()) {
+                    val onFileProgress: (Int) -> Unit = { percent ->
+                        val safePercent = percent.coerceIn(0, 99)
+                        if (safePercent != lastFileProgress) {
+                            lastFileProgress = safePercent
                             val overallProgress = index * 1000 + safePercent * 10
-                            a.runOnUiThread {
-                                if (dlg.isShowing) {
-                                    bar.progress = overallProgress
-                                    msgTv.text = "Converting ${index + 1}/${uris.size} to $format\n$name"
-                                    pctTv.text = "${safePercent}%  \u2022  Tap Hide to run in background"
+                            val ovPct = if (maxProgress > 0) ((overallProgress * 100) / maxProgress).coerceIn(0, 99) else safePercent
+                            val msgText = "Converting ${index + 1}/${uris.size} to $format\n$name"
+                            val pctText = "${safePercent}%  \u2022  Tap Hide to run in background"
+                            curProgress.set(overallProgress)
+                            curMsg.set(msgText)
+                            curPct.set(pctText)
+                            BgTaskHub.startOrUpdate(taskId, "Converting to $format", "${index + 1}/${uris.size} \u2022 $name", ovPct)
+                            if (!hidden.get()) {
+                                mainUi.post {
+                                    if (activeDlg.get()?.isShowing == true) {
+                                        activeBar.get()?.progress = overallProgress
+                                        activeMsgTv.get()?.text = msgText
+                                        activePctTv.get()?.text = pctText
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                try {
-                    val temp = if (format == "M4A") {
-                        encodeVideoAudioToM4a(appCtx, uris[index], cancelled, onFileProgress)
-                    } else {
-                        encodeVideoAudioToMp3(appCtx, uris[index], cancelled, onFileProgress)
-                    }
                     try {
-                        if (!cancelled.get()) {
-                            if (format == "M4A") publishM4a(appCtx, temp, name)
-                            else publishMp3(appCtx, temp, name)
+                        val temp = if (format == "M4A") {
+                            encodeVideoAudioToM4a(appCtx, uris[index], cancelled, onFileProgress)
+                        } else {
+                            encodeVideoAudioToMp3(appCtx, uris[index], cancelled, onFileProgress)
                         }
-                    } finally {
-                        temp.delete()
-                    }
-                    if (cancelled.get()) break
-                    success++
-                    if (!hidden.get()) {
-                        a.runOnUiThread {
-                            if (dlg.isShowing) {
-                                bar.progress = (index + 1) * 1000
-                                pctTv.text = "100%  \u2022  Done"
+                        try {
+                            if (!cancelled.get()) {
+                                if (format == "M4A") publishM4a(appCtx, temp, name)
+                                else publishMp3(appCtx, temp, name)
+                            }
+                        } finally {
+                            temp.delete()
+                        }
+                        if (cancelled.get()) break
+                        success++
+                        val doneProg = (index + 1) * 1000
+                        val doneOvPct = if (maxProgress > 0) ((doneProg * 100) / maxProgress).coerceIn(0, 100) else 100
+                        curProgress.set(doneProg)
+                        curPct.set("100%  \u2022  Done")
+                        BgTaskHub.startOrUpdate(taskId, "Converting to $format", "${index + 1}/${uris.size} \u2022 $name", doneOvPct)
+                        if (!hidden.get()) {
+                            mainUi.post {
+                                if (activeDlg.get()?.isShowing == true) {
+                                    activeBar.get()?.progress = doneProg
+                                    activePctTv.get()?.text = "100%  \u2022  Done"
+                                }
                             }
                         }
-                    }
-                } catch (e: Exception) {
-                    if (!cancelled.get()) {
-                        errors.add("$name: ${e.message ?: "conversion failed"}")
+                    } catch (e: Exception) {
+                        if (!cancelled.get()) {
+                            errors.add("$name: ${e.message ?: "conversion failed"}")
+                        }
                     }
                 }
+            } finally {
+                doneRef.set(true)
+                BgTaskHub.finish(taskId)
             }
 
-            a.runOnUiThread {
-                try { if (dlg.isShowing) dlg.dismiss() } catch (_: Exception) {}
+            mainUi.post {
+                try { activeDlg.get()?.let { if (it.isShowing) it.dismiss() } } catch (_: Exception) {}
+                activeDlg.set(null)
+                activeMsgTv.set(null)
+                activeBar.set(null)
+                activePctTv.set(null)
                 val message = buildString {
                     append("Converted: $success/${uris.size} $format")
                     if (cancelled.get()) append("\nCancelled")
@@ -320,16 +397,21 @@ object Hooks {
                         append(errors.take(3).joinToString("\n"))
                     }
                 }
-                if (hidden.get() || a.isFinishing || a.isDestroyed) {
+                val uiHost = activeHost.get()?.takeIf { !it.isFinishing && !it.isDestroyed } ?: a
+                if (hidden.get() || uiHost.isFinishing || uiHost.isDestroyed) {
                     val toastMsg = if (cancelled.get()) "Conversion cancelled ($success/${uris.size} saved)"
                     else "Converted $success/${uris.size} $format (Saved in Music/RajPlayer)"
                     Toast.makeText(appCtx, toastMsg, Toast.LENGTH_LONG).show()
                 } else {
-                    AlertDialog.Builder(a)
-                        .setTitle(if (cancelled.get()) "Conversion cancelled" else "Conversion finished")
-                        .setMessage(message)
-                        .setPositiveButton("OK", null)
-                        .show()
+                    try {
+                        AlertDialog.Builder(uiHost)
+                            .setTitle(if (cancelled.get()) "Conversion cancelled" else "Conversion finished")
+                            .setMessage(message)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    } catch (_: Exception) {
+                        Toast.makeText(appCtx, "Converted $success/${uris.size} $format (Saved in Music/RajPlayer)", Toast.LENGTH_LONG).show()
+                    }
                 }
                 fin?.invoke()
             }
