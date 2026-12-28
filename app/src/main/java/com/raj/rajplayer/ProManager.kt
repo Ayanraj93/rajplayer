@@ -34,7 +34,7 @@ object ProManager {
     private val pool = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
 
-    enum class Plan { FREE, REWARDED, MONTHLY, LIFETIME }
+    enum class Plan { FREE, REWARDED, MONTHLY, YEARLY, LIFETIME }
 
     data class Status(
         val plan: Plan,
@@ -111,16 +111,20 @@ object ProManager {
         val monthlyPriceAmount: String,
         val lifetimePriceAmount: String,
         val monthlyPaymentUrl: String,
-        val lifetimePaymentUrl: String
+        val lifetimePaymentUrl: String,
+        val yearlyPriceAmount: String = MonetizationConfig.YEARLY_PRICE_AMOUNT,
+        val yearlyPaymentUrl: String = MonetizationConfig.YEARLY_PAYMENT_URL
     )
 
     fun getCachedPlanConfig(ctx: Context): RemotePlanConfig {
         val sp = ctx.applicationContext.getSharedPreferences("lp_remote_cfg_v1", Context.MODE_PRIVATE)
         val mAmt = sp.getString("m_amt", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.MONTHLY_PRICE_AMOUNT
+        val yAmt = sp.getString("y_amt", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.YEARLY_PRICE_AMOUNT
         val lAmt = sp.getString("l_amt", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.LIFETIME_PRICE_AMOUNT
         val mUrl = sp.getString("m_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.MONTHLY_PAYMENT_URL
+        val yUrl = sp.getString("y_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.YEARLY_PAYMENT_URL
         val lUrl = sp.getString("l_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.LIFETIME_PAYMENT_URL
-        return RemotePlanConfig(mAmt, lAmt, mUrl, lUrl)
+        return RemotePlanConfig(mAmt, lAmt, mUrl, lUrl, yAmt, yUrl)
     }
 
     fun fetchRemoteConfigAsync(ctx: Context, onUpdated: (RemotePlanConfig) -> Unit) {
@@ -139,22 +143,29 @@ object ProManager {
                     val txt = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
                     val j = JSONObject(txt)
                     val mInr = j.optInt("monthlyAmountInr", 0)
+                    val yInr = j.optInt("yearlyAmountInr", 0)
                     val lInr = j.optInt("lifetimeAmountInr", 0)
                     val mAmt = if (mInr > 0) "₹$mInr" else MonetizationConfig.MONTHLY_PRICE_AMOUNT
+                    val yAmt = if (yInr > 0) "₹$yInr" else MonetizationConfig.YEARLY_PRICE_AMOUNT
                     val lAmt = if (lInr > 0) "₹$lInr" else MonetizationConfig.LIFETIME_PRICE_AMOUNT
                     val mUrl = j.optString("monthlyPaymentUrl", "").trim()
+                    val yUrl = j.optString("yearlyPaymentUrl", "").trim()
                     val lUrl = j.optString("lifetimePaymentUrl", "").trim()
                     app.getSharedPreferences("lp_remote_cfg_v1", Context.MODE_PRIVATE).edit()
                         .putString("m_amt", mAmt)
+                        .putString("y_amt", yAmt)
                         .putString("l_amt", lAmt)
                         .putString("m_url", mUrl)
+                        .putString("y_url", yUrl)
                         .putString("l_url", lUrl)
                         .apply()
                     val cfg = RemotePlanConfig(
                         mAmt,
                         lAmt,
                         mUrl.ifBlank { MonetizationConfig.MONTHLY_PAYMENT_URL },
-                        lUrl.ifBlank { MonetizationConfig.LIFETIME_PAYMENT_URL }
+                        lUrl.ifBlank { MonetizationConfig.LIFETIME_PAYMENT_URL },
+                        yAmt,
+                        yUrl.ifBlank { MonetizationConfig.YEARLY_PAYMENT_URL }
                     )
                     ui.post { onUpdated(cfg) }
                 }
@@ -180,6 +191,10 @@ object ProManager {
             if (planStr == "monthly" && clockOk && nowWall < exp) {
                 val daysLeft = ((exp - nowWall) / 86_400_000L).coerceAtLeast(0L)
                 return Status(Plan.MONTHLY, exp, "MONTHLY PRO (${daysLeft}d left)", true)
+            }
+            if (planStr == "yearly" && clockOk && nowWall < exp) {
+                val daysLeft = ((exp - nowWall) / 86_400_000L).coerceAtLeast(0L)
+                return Status(Plan.YEARLY, exp, "YEARLY PRO (${daysLeft}d left)", true)
             }
         }
 
@@ -226,7 +241,7 @@ object ProManager {
 
     fun isPaidPro(ctx: Context): Boolean {
         val p = status(ctx).plan
-        return p == Plan.MONTHLY || p == Plan.LIFETIME
+        return p == Plan.MONTHLY || p == Plan.YEARLY || p == Plan.LIFETIME
     }
 
     fun logoutLicense(ctx: Context) {
@@ -323,14 +338,15 @@ object ProManager {
                 return false to json.optString("message", "License invalid ya expire ho chuka hai.")
             }
             val plan = json.optString("plan", "").lowercase()
-            if (plan != "monthly" && plan != "lifetime") {
+            if (plan != "monthly" && plan != "yearly" && plan != "lifetime") {
                 return false to "Invalid plan response from server."
             }
             val expRaw = json.optLong("expiresAtMs", 0L)
             val expMs = if (plan == "lifetime") Long.MAX_VALUE else expRaw
-            if (plan == "monthly" && expMs <= System.currentTimeMillis()) {
+            if ((plan == "monthly" || plan == "yearly") && expMs <= System.currentTimeMillis()) {
                 if (clearOnInvalid) clearPaid(app)
-                return false to "Monthly plan expire ho chuka hai."
+                val label = if (plan == "yearly") "Yearly" else "Monthly"
+                return false to "$label plan expire ho chuka hai."
             }
             val receipt = JSONObject()
                 .put("plan", plan)
@@ -339,7 +355,11 @@ object ProManager {
                 .put("lastCheckMs", System.currentTimeMillis())
             writeSigned(app, KEY_PAID_B, KEY_PAID_M, receipt)
             checkAndUpdateMaxWall(app, System.currentTimeMillis())
-            true to if (plan == "lifetime") "Lifetime Pro activated!" else "Monthly Pro activated!"
+            true to when (plan) {
+                "lifetime" -> "Lifetime Pro activated!"
+                "yearly" -> "Yearly Pro activated!"
+                else -> "Monthly Pro activated!"
+            }
         } catch (_: Exception) {
             false to "Server connect nahi ho paya. Internet check karke dobara try karein."
         } finally {

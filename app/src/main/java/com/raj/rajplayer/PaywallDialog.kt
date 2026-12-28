@@ -38,7 +38,7 @@ object PaywallDialog {
         val emerald = 0xFF10B981.toInt()
 
         var dlgRef: AlertDialog? = null
-        var selectedLifetime = true // Lifetime pre-selected like flagship apps
+        var selectedPlan = "yearly" // Yearly pre-selected (Best Value • 58% OFF)
 
         val outer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -184,67 +184,174 @@ object PaywallDialog {
             bottomMargin = dp(14)
         })
 
-        // ---- Interactive Plan Cards (Lifetime ₹3999 & Monthly ₹99) ----
-        data class PlanUi(val card: LinearLayout, val radio: TextView, val priceTv: TextView)
+        // ---- Interactive 3-Plan Cards (Monthly ₹99 • Yearly ₹499 [58% OFF] • Lifetime ₹3,999) ----
+        fun parseInr(s: String): Int = s.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 0
+
+        fun formatInr(amount: Int): String {
+            val raw = amount.toString()
+            if (raw.length <= 3) return "₹$raw"
+            val last3 = raw.takeLast(3)
+            val rest = raw.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
+            return "₹$rest,$last3"
+        }
+
+        fun dispPrice(raw: String): String {
+            val v = parseInr(raw)
+            return if (v > 0) formatInr(v) else raw
+        }
+
+        data class YearlyMeta(
+            val origLabel: String,
+            val savingsLabel: String,
+            val badgeLabel: String,
+            val perMonthLabel: String
+        )
+
+        fun computeYearlyMeta(cfg: ProManager.RemotePlanConfig): YearlyMeta {
+            val m = parseInr(cfg.monthlyPriceAmount)
+            val y = parseInr(cfg.yearlyPriceAmount)
+            val orig = m * 12
+            return if (m > 0 && y > 0 && orig > y) {
+                val save = orig - y
+                val pct = Math.round((save * 100.0) / orig).toInt().coerceIn(1, 99)
+                val perMo = Math.round(y / 12.0).toInt().coerceAtLeast(1)
+                YearlyMeta(
+                    origLabel = formatInr(orig),
+                    savingsLabel = "Save ${formatInr(save)}",
+                    badgeLabel = "$pct% OFF",
+                    perMonthLabel = "≈ ${formatInr(perMo)}/mo"
+                )
+            } else {
+                YearlyMeta(
+                    origLabel = MonetizationConfig.YEARLY_ORIGINAL_PRICE_LABEL,
+                    savingsLabel = MonetizationConfig.YEARLY_SAVINGS_LABEL,
+                    badgeLabel = MonetizationConfig.YEARLY_DISCOUNT_BADGE,
+                    perMonthLabel = MonetizationConfig.YEARLY_EFFECTIVE_MONTHLY_LABEL
+                )
+            }
+        }
+
+        data class PlanUi(
+            val card: LinearLayout,
+            val radio: TextView,
+            val subtitleTv: TextView,
+            val priceTv: TextView,
+            val origPriceTv: TextView?,
+            val discountBadgeTv: TextView?,
+            val savingsTv: TextView?,
+            val isRecommended: Boolean
+        )
 
         fun buildPlanCard(
             title: String,
             subtitle: String,
             priceAmount: String,
             priceUnit: String,
-            badgeText: String?
+            topBadge: String?,
+            discountBadge: String?,
+            savingsChip: String?,
+            origPrice: String?,
+            isRecommended: Boolean
         ): PlanUi {
             val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+
+            var discountBadgeTv: TextView? = null
+            var savingsTv: TextView? = null
+            if (topBadge != null || discountBadge != null || savingsChip != null) {
+                val strip = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                if (topBadge != null) {
+                    strip.addView(TextView(activity).apply {
+                        text = topBadge
+                        textSize = 9.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(0xFF111827.toInt())
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(goldLight, goldDeep)
+                        ).apply { cornerRadius = dp(10).toFloat() }
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        rightMargin = dp(6)
+                    })
+                }
+                if (discountBadge != null) {
+                    discountBadgeTv = TextView(activity).apply {
+                        text = discountBadge
+                        textSize = 9.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(0xFF042F2E.toInt())
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(0xFF34D399.toInt())
+                        }
+                    }
+                    strip.addView(discountBadgeTv)
+                }
+                strip.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+                if (savingsChip != null) {
+                    savingsTv = TextView(activity).apply {
+                        text = savingsChip
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(0xFF6EE7B7.toInt())
+                    }
+                    strip.addView(savingsTv)
+                }
+                card.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7)
+                })
+            }
+
+            val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(14), dp(14), dp(14))
             }
+
             val radio = TextView(activity).apply {
                 textSize = 17f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(0, 0, dp(12), 0)
+                setPadding(0, 0, dp(10), 0)
             }
-            card.addView(radio)
+            row.addView(radio)
 
             val mid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            val titleRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            titleRow.addView(TextView(activity).apply {
+            mid.addView(TextView(activity).apply {
                 text = title
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
             })
-            if (badgeText != null) {
-                titleRow.addView(TextView(activity).apply {
-                    text = badgeText
-                    textSize = 9.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(0xFF111827.toInt())
-                    setPadding(dp(7), dp(2), dp(7), dp(2))
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.LEFT_RIGHT,
-                        intArrayOf(goldLight, goldDeep)
-                    ).apply { cornerRadius = dp(10).toFloat() }
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    leftMargin = dp(8)
-                })
-            }
-            mid.addView(titleRow)
-            mid.addView(TextView(activity).apply {
+            val subtitleTv = TextView(activity).apply {
                 text = subtitle
                 textSize = 11.5f
                 setTextColor(textMuted)
-                setPadding(0, dp(3), 0, 0)
-            })
-            card.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                setPadding(0, dp(2), 0, 0)
+            }
+            mid.addView(subtitleTv)
+            row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
             val right = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
+                setPadding(dp(8), 0, 0, 0)
+            }
+            var origPriceTv: TextView? = null
+            if (origPrice != null) {
+                origPriceTv = TextView(activity).apply {
+                    text = origPrice
+                    textSize = 11f
+                    setTextColor(0xFF64748B.toInt())
+                    paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                }
+                right.addView(origPriceTv)
             }
             val priceTv = TextView(activity).apply {
                 text = priceAmount
@@ -258,37 +365,54 @@ object PaywallDialog {
                 textSize = 10.5f
                 setTextColor(textMuted)
             })
-            card.addView(right)
+            row.addView(right)
 
-            return PlanUi(card, radio, priceTv)
+            card.addView(row)
+            return PlanUi(card, radio, subtitleTv, priceTv, origPriceTv, discountBadgeTv, savingsTv, isRecommended)
         }
 
         var planCfg = ProManager.getCachedPlanConfig(activity)
+        var yMeta = computeYearlyMeta(planCfg)
+
+        val monthlyUi = buildPlanCard(
+            MonetizationConfig.MONTHLY_PLAN_LABEL,
+            "Flexible 30-day pass • No auto-debit",
+            dispPrice(planCfg.monthlyPriceAmount),
+            MonetizationConfig.MONTHLY_PRICE_UNIT,
+            null, null, null, null,
+            false
+        )
+        val yearlyUi = buildPlanCard(
+            MonetizationConfig.YEARLY_PLAN_LABEL,
+            "365-day Pro pass • ${yMeta.perMonthLabel}",
+            dispPrice(planCfg.yearlyPriceAmount),
+            MonetizationConfig.YEARLY_PRICE_UNIT,
+            "★ BEST VALUE",
+            yMeta.badgeLabel,
+            yMeta.savingsLabel,
+            yMeta.origLabel,
+            true
+        )
         val lifetimeUi = buildPlanCard(
             MonetizationConfig.LIFETIME_PLAN_LABEL,
             "Pay once • Permanent ad-free access",
-            planCfg.lifetimePriceAmount,
+            dispPrice(planCfg.lifetimePriceAmount),
             MonetizationConfig.LIFETIME_PRICE_UNIT,
-            "BEST VALUE"
-        )
-        val monthlyUi = buildPlanCard(
-            MonetizationConfig.MONTHLY_PLAN_LABEL,
-            "Flexible 30-day Pro pass",
-            planCfg.monthlyPriceAmount,
-            MonetizationConfig.MONTHLY_PRICE_UNIT,
-            null
+            "NO RENEWAL", null, null, null,
+            false
         )
 
         val planLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             setMargins(0, dp(5), 0, dp(5))
         }
-        shell.addView(lifetimeUi.card, planLp)
         shell.addView(monthlyUi.card, planLp)
+        shell.addView(yearlyUi.card, planLp)
+        shell.addView(lifetimeUi.card, planLp)
 
         // ---- Primary Gold Gradient CTA Button ----
         val ctaBtn = Button(activity).apply {
             isAllCaps = false
-            textSize = 15f
+            textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(0xFF0F172A.toInt())
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -304,41 +428,81 @@ object PaywallDialog {
             fun styleCard(ui: PlanUi, active: Boolean) {
                 ui.card.background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
-                    setColor(if (active) cardSelectedBg else cardBg)
-                    setStroke(dp(if (active) 2 else 1), if (active) gold else borderMuted)
+                    setColor(
+                        when {
+                            active && ui.isRecommended -> 0xFF132624.toInt()
+                            active -> cardSelectedBg
+                            ui.isRecommended -> 0xFF102026.toInt()
+                            else -> cardBg
+                        }
+                    )
+                    setStroke(
+                        dp(if (active) 2 else 1),
+                        when {
+                            active && ui.isRecommended -> 0xFF34D399.toInt()
+                            active -> gold
+                            ui.isRecommended -> 0xFF1F6F65.toInt()
+                            else -> borderMuted
+                        }
+                    )
                 }
                 ui.radio.text = if (active) "●" else "○"
-                ui.radio.setTextColor(if (active) gold else 0xFF64748B.toInt())
-                ui.priceTv.setTextColor(if (active) goldLight else Color.WHITE)
+                ui.radio.setTextColor(
+                    when {
+                        active && ui.isRecommended -> 0xFF34D399.toInt()
+                        active -> gold
+                        else -> 0xFF64748B.toInt()
+                    }
+                )
+                ui.priceTv.setTextColor(
+                    when {
+                        active && ui.isRecommended -> 0xFF6EE7B7.toInt()
+                        active -> goldLight
+                        else -> Color.WHITE
+                    }
+                )
             }
-            styleCard(lifetimeUi, selectedLifetime)
-            styleCard(monthlyUi, !selectedLifetime)
-            ctaBtn.text = if (selectedLifetime) {
-                "Continue with Lifetime  •  ${planCfg.lifetimePriceAmount}"
-            } else {
-                "Continue with Monthly  •  ${planCfg.monthlyPriceAmount}/mo"
+            styleCard(monthlyUi, selectedPlan == "monthly")
+            styleCard(yearlyUi, selectedPlan == "yearly")
+            styleCard(lifetimeUi, selectedPlan == "lifetime")
+
+            ctaBtn.text = when (selectedPlan) {
+                "lifetime" -> "Continue with Lifetime  •  ${dispPrice(planCfg.lifetimePriceAmount)}"
+                "yearly" -> "Get Yearly Pro  •  ${dispPrice(planCfg.yearlyPriceAmount)}/yr (${yMeta.badgeLabel})"
+                else -> "Continue with Monthly  •  ${dispPrice(planCfg.monthlyPriceAmount)}/mo"
             }
         }
 
-        lifetimeUi.card.setOnClickListener { selectedLifetime = true; paintSelection() }
-        monthlyUi.card.setOnClickListener { selectedLifetime = false; paintSelection() }
+        monthlyUi.card.setOnClickListener { selectedPlan = "monthly"; paintSelection() }
+        yearlyUi.card.setOnClickListener { selectedPlan = "yearly"; paintSelection() }
+        lifetimeUi.card.setOnClickListener { selectedPlan = "lifetime"; paintSelection() }
         paintSelection()
 
         ProManager.fetchRemoteConfigAsync(activity) { fresh ->
             if (!activity.isFinishing && !activity.isDestroyed) {
                 planCfg = fresh
-                lifetimeUi.priceTv.text = fresh.lifetimePriceAmount
-                monthlyUi.priceTv.text = fresh.monthlyPriceAmount
+                yMeta = computeYearlyMeta(fresh)
+                monthlyUi.priceTv.text = dispPrice(fresh.monthlyPriceAmount)
+                yearlyUi.priceTv.text = dispPrice(fresh.yearlyPriceAmount)
+                yearlyUi.subtitleTv.text = "365-day Pro pass • ${yMeta.perMonthLabel}"
+                yearlyUi.origPriceTv?.text = yMeta.origLabel
+                yearlyUi.discountBadgeTv?.text = yMeta.badgeLabel
+                yearlyUi.savingsTv?.text = yMeta.savingsLabel
+                lifetimeUi.priceTv.text = dispPrice(fresh.lifetimePriceAmount)
                 paintSelection()
             }
         }
 
         ctaBtn.setOnClickListener {
-            val url = if (selectedLifetime) planCfg.lifetimePaymentUrl else planCfg.monthlyPaymentUrl
+            val url = when (selectedPlan) {
+                "lifetime" -> planCfg.lifetimePaymentUrl
+                "yearly" -> planCfg.yearlyPaymentUrl
+                else -> planCfg.monthlyPaymentUrl
+            }
             if (url.isBlank()) {
                 Toast.makeText(
                     activity,
-                    "Payment gateway link abhi set nahi hua hai. MonetizationConfig.kt mein link dalte hi payment chalu ho jayega.",
+                    "Payment gateway link abhi set nahi hua hai. Worker /config update hote hi payment chalu ho jayega.",
                     Toast.LENGTH_LONG
                 ).show()
             } else {

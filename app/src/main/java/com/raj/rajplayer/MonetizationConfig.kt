@@ -3,17 +3,26 @@ package com.raj.rajplayer
 // Single config file: jab real AdMob IDs, Razorpay/Cashfree link aur Cloudflare/Supabase URL milen,
 // sirf is ek file (aur AndroidManifest.xml ke APPLICATION_ID) ko update kar dena.
 object MonetizationConfig {
-    // Official Google AdMob TEST IDs (safe for testing before publishing)
-    const val ADMOB_APP_OPEN_ID = "ca-app-pub-3940256099942544/9257395921"
-    const val ADMOB_BANNER_ID = "ca-app-pub-3940256099942544/6300978111"
-    const val ADMOB_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712"
-    const val ADMOB_REWARDED_ID = "ca-app-pub-3940256099942544/5224354917"
+    // Real Google AdMob Production IDs (Love Player)
+    const val ADMOB_APP_OPEN_ID = "ca-app-pub-7293863302973636/9496976678"
+    const val ADMOB_BANNER_ID = "ca-app-pub-7293863302973636/7417608248"
+    const val ADMOB_INTERSTITIAL_ID = "ca-app-pub-7293863302973636/2823757118"
+    const val ADMOB_REWARDED_ID = "ca-app-pub-7293863302973636/3625226560"
 
     // Plans
     const val MONTHLY_PLAN_LABEL = "Monthly Pro"
     const val MONTHLY_PRICE_AMOUNT = "₹99"
     const val MONTHLY_PRICE_UNIT = "/ month"
     const val MONTHLY_PRICE_LABEL = "₹99 / month"
+
+    const val YEARLY_PLAN_LABEL = "Yearly Pro"
+    const val YEARLY_PRICE_AMOUNT = "₹499"
+    const val YEARLY_PRICE_UNIT = "/ year"
+    const val YEARLY_PRICE_LABEL = "₹499 / year"
+    const val YEARLY_ORIGINAL_PRICE_LABEL = "₹1,188"
+    const val YEARLY_SAVINGS_LABEL = "Save ₹689"
+    const val YEARLY_DISCOUNT_BADGE = "58% OFF"
+    const val YEARLY_EFFECTIVE_MONTHLY_LABEL = "≈ ₹42 / month"
 
     const val LIFETIME_PLAN_LABEL = "Lifetime Pro"
     const val LIFETIME_PRICE_AMOUNT = "₹3999"
@@ -22,6 +31,7 @@ object MonetizationConfig {
 
     // External payment links (Razorpay / Cashfree) - KYC approve hone par yahan paste karein
     const val MONTHLY_PAYMENT_URL = ""
+    const val YEARLY_PAYMENT_URL = ""
     const val LIFETIME_PAYMENT_URL = ""
 
     // HTTPS license verification & dynamic pricing endpoints (Cloudflare Workers)
