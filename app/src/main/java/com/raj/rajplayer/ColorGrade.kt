@@ -33,6 +33,7 @@ object ColorGrade {
     private val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var cachedFilterKey: String? = null
     private var cachedColorFilter: ColorMatrixColorFilter? = null
+    @Volatile var extraLightGain: Float = 1f
     private val savedBrightness = WeakHashMap<Activity, Float>()
 
     private fun p(c: Context) = c.getSharedPreferences("rajplayer_ultra", Context.MODE_PRIVATE)
@@ -97,14 +98,32 @@ object ColorGrade {
         return null
     }
 
+    fun hasTexture(root: View?): Boolean = findTexture(root) != null
+
     fun apply(c: Context, root: View?) {
         val tv = findTexture(root) ?: return
-        if (on(c)) {
-            val h = hdrLevel(c); val b = bright(c); val con = contrast(c)
-            val s = sat(c); val w = warm(c); val sh = shadow(c)
-            val key = "$h:$b:$con:$s:$w:$sh"
+        val gain = extraLightGain.coerceIn(1f, 1.75f)
+        val gradingOn = on(c)
+        if (gradingOn || gain > 1.001f) {
+            val h = if (gradingOn) hdrLevel(c) else 0
+            val b = if (gradingOn) bright(c) else 0
+            val con = if (gradingOn) contrast(c) else 100
+            val s = if (gradingOn) sat(c) else 100
+            val w = if (gradingOn) warm(c) else 0
+            val sh = if (gradingOn) shadow(c) else 0
+            val gKey = Math.round(gain * 100)
+            val key = "$gradingOn:$h:$b:$con:$s:$w:$sh:$gKey"
             if (cachedFilterKey != key || cachedColorFilter == null) {
-                cachedColorFilter = ColorMatrixColorFilter(matrixPro(h, b, con, s, w, sh))
+                val m = if (gradingOn) matrixPro(h, b, con, s, w, sh) else ColorMatrix()
+                if (gain > 1.001f) {
+                    m.postConcat(ColorMatrix(floatArrayOf(
+                        gain, 0f, 0f, 0f, 0f,
+                        0f, gain, 0f, 0f, 0f,
+                        0f, 0f, gain, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )))
+                }
+                cachedColorFilter = ColorMatrixColorFilter(m)
                 cachedFilterKey = key
             }
             layerPaint.colorFilter = cachedColorFilter

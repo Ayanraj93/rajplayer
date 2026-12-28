@@ -180,6 +180,12 @@ class AtomicView(ctx: Context, private val forVideo: Boolean = false) : View(ctx
         syncLoop()
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncLoop()
+        if (visibility == VISIBLE) invalidate()
+    }
+
     private fun move() {
         val r = spacing * 0.2f
         for (n in nodes) {

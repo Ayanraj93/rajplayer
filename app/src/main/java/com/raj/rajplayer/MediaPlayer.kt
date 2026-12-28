@@ -119,7 +119,7 @@ class MediaPlayer(val player: ExoPlayer) {
                     loudnessSessionId = sessionId
                 }
                 // Clean +0 dB to +10 dB native loudness lift paired with PCM BoostAudioProcessor
-                val gainMb = ((percent - 100) * 5).coerceIn(0, 1000)
+                val gainMb = ((percent - 100) * 10).coerceIn(0, 1500)
                 loudness?.setTargetGain(gainMb)
                 loudness?.enabled = true
             } else {

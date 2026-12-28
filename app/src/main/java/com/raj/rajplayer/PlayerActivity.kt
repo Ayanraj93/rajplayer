@@ -1194,6 +1194,12 @@ open class PlayerActivity : Activity() {
         val dlg = AlertDialog.Builder(this)
             .setTitle("Options")
             .setItems(opts) { _, i ->
+                val picked = opts.getOrNull(i) ?: ""
+                if (picked.startsWith("RGB Border:")) {
+                    if (Prefs.playerRgbBorder(this@PlayerActivity)) togglePlayerRgbBorder()
+                    else ProManager.requirePro(this@PlayerActivity, "Player RGB Border") { togglePlayerRgbBorder() }
+                    return@setItems
+                }
                 when (if (i >= 1) i + 1 else i) {
                     0 -> openSpeed()
                     1 -> decoderDialog()
@@ -1308,21 +1314,15 @@ open class PlayerActivity : Activity() {
     private var overBrightView: View? = null
 
     private fun applyOverBrightnessOverlay(brightValue: Float) {
-        val ov = overBrightView ?: run {
-            val v = View(this).apply {
-                setBackgroundColor(android.graphics.Color.WHITE)
-                alpha = 0f
-                isClickable = false
-                isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            val rootView = findViewById<android.view.ViewGroup>(android.R.id.content)
-            rootView?.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            overBrightView = v
-            v
+        overBrightView?.visibility = View.GONE
+        val gain = if (brightValue > 1f) 1f + ((brightValue - 1f) * 0.65f).coerceIn(0f, 0.65f) else 1f
+        ColorGrade.extraLightGain = gain
+        if (gain > 1.001f && !ColorGrade.hasTexture(layout)) {
+            mp.attachViews(layout, null, true, true)
+            layout.post { ColorGrade.apply(this, layout) }
+        } else {
+            ColorGrade.apply(this, layout)
         }
-        val extra = if (brightValue > 1f) ((brightValue - 1f) * 0.42f).coerceIn(0f, 0.42f) else 0f
-        ov.alpha = extra
     }
 
     private fun applyPlayerRgbBorder() {
@@ -1331,10 +1331,13 @@ open class PlayerActivity : Activity() {
         if (want) {
             if (playerRgbBorderView == null) {
                 val rb = RgbBorderView(this)
+                rb.elevation = dp(50).toFloat()
                 rootView.addView(rb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                 playerRgbBorderView = rb
             }
             playerRgbBorderView?.visibility = View.VISIBLE
+            playerRgbBorderView?.bringToFront()
+            playerRgbBorderView?.invalidate()
         } else {
             playerRgbBorderView?.visibility = View.GONE
         }
@@ -1708,12 +1711,19 @@ open class PlayerActivity : Activity() {
                     gMode = if (mdx > mdy) 3 else if (e1.x < w / 2f) 1 else 2
                     if (gMode == 3) seekTarget = mp.getTime()
                     if (gMode == 1) {
-                        val b = window.attributes.screenBrightness
-                        brightCur = if (b < 0f) 0.5f else b
+                        if (brightCur <= 1f) {
+                            val b = window.attributes.screenBrightness
+                            brightCur = if (b < 0f) 0.5f else b
+                        }
                     }
                     if (gMode == 2) {
-                        val mx = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                        volCur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / mx
+                        val mx = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val sysCur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / mx
+                        volCur = if (sysCur >= 0.99f && Engine.boostPercent > 100) {
+                            (Engine.boostPercent / 100f).coerceIn(1f, 2f)
+                        } else {
+                            sysCur
+                        }
                     }
                 }
                 if (gMode == 3) {
@@ -1730,11 +1740,11 @@ open class PlayerActivity : Activity() {
                     showRgbGlowMsg(if (pct > 100) "Brightness $pct% (Boost)" else "Brightness $pct%")
                 } else if (gMode == 2) {
                     volCur = (volCur + dy / hgt * 2.0f).coerceIn(0f, 2f)
-                    val mx = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val mx = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                     val sysRatio = volCur.coerceAtMost(1f)
                     audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(sysRatio * mx), 0)
                     val pct = Math.round(volCur * 100)
-                    Engine.boostProcessor.setBoostPercent(if (pct > 100) pct else 100)
+                    mp.setVolume(if (pct > 100) pct else 100)
                     showRgbGlowMsg(if (pct > 100) "Volume $pct% (Boost)" else "Volume $pct%")
                 }
                 return true
@@ -2700,6 +2710,7 @@ open class PlayerActivity : Activity() {
             }
             current = null
         }
+        ColorGrade.extraLightGain = 1f
         ColorGrade.hdrWindow(this, false)
         val keepAudioSession = Prefs.audioModeSession(this) || AudioActivity.audioModeSession || AudioActivity.visible || audioChildOpen || Engine.modeSwitching
         if (!Engine.bgAudio && Engine.listener == null && !keepAudioSession) {
