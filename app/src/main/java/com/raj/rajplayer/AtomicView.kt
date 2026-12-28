@@ -346,7 +346,7 @@ class RgbBorderView(ctx: Context) : View(ctx) {
     }
 
     private fun syncLoop() {
-        val want = isAttachedToWindow && windowVisibility == VISIBLE
+        val want = isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
         if (want && !running) {
             running = true
             last = 0L
@@ -373,6 +373,9 @@ class RgbBorderView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (sweep == null && width > 0 && height > 0) {
+            sweep = SweepGradient(width / 2f, height / 2f, colors, null)
+        }
         val s = sweep ?: return
         m.setRotate(angle, width / 2f, height / 2f)
         s.setLocalMatrix(m)

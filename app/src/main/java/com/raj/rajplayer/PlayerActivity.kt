@@ -1327,17 +1327,22 @@ open class PlayerActivity : Activity() {
 
     private fun applyPlayerRgbBorder() {
         val want = Prefs.playerRgbBorder(this)
-        val rootView = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+        val target: android.view.ViewGroup = if (::root.isInitialized) root
+        else (findViewById<android.view.ViewGroup>(android.R.id.content) ?: return)
         if (want) {
-            if (playerRgbBorderView == null) {
-                val rb = RgbBorderView(this)
-                rb.elevation = dp(50).toFloat()
-                rootView.addView(rb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                playerRgbBorderView = rb
+            val rb = playerRgbBorderView ?: RgbBorderView(this).also {
+                it.elevation = dp(80).toFloat()
+                it.translationZ = dp(80).toFloat()
+                playerRgbBorderView = it
             }
-            playerRgbBorderView?.visibility = View.VISIBLE
-            playerRgbBorderView?.bringToFront()
-            playerRgbBorderView?.invalidate()
+            if (rb.parent !== target) {
+                (rb.parent as? android.view.ViewGroup)?.removeView(rb)
+                target.addView(rb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
+            rb.visibility = View.VISIBLE
+            rb.bringToFront()
+            rb.requestLayout()
+            rb.invalidate()
         } else {
             playerRgbBorderView?.visibility = View.GONE
         }
@@ -1858,7 +1863,7 @@ open class PlayerActivity : Activity() {
         root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
-        applyPlayerRgbBorder()
+        root.post { applyPlayerRgbBorder() }
         if (Prefs.videoMarginAnim(this) && Prefs.themeMode(this) != "none") {
             val av = AtomicView(this, true)
             atomic = av
