@@ -88,7 +88,7 @@ object Prefs {
     const val K_ICON = "c_icon"
     val COLOR_KEYS = arrayOf(K_BG, K_TEXT, K_ACCENT, K_VBAR, K_VTEXT, K_ABAR, K_ATEXT, K_ICON)
 
-    fun themeMode(c: Context): String = p(c).getString("theme_mode", "dark") ?: "dark"
+    fun themeMode(c: Context): String = p(c).getString("theme_mode", "rgb") ?: "rgb"
 
     fun setThemeMode(c: Context, mode: String, resetColors: Boolean) {
         val e = p(c).edit()
