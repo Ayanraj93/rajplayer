@@ -212,6 +212,8 @@ object VideoInfo {
             var range = ""
             var rot = 0
             var videoTrackIdx = -1
+            var audioTrackIdx = -1
+            var frameCount = 0L
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
                 val m = f.getString(MediaFormat.KEY_MIME) ?: ""
@@ -244,21 +246,23 @@ object VideoInfo {
                         else -> ""
                     }
                 } else if (m.startsWith("audio/") && am.isEmpty()) {
+                    audioTrackIdx = i
                     am = m
                     ch = geti(f, MediaFormat.KEY_CHANNEL_COUNT)
                     sr = geti(f, MediaFormat.KEY_SAMPLE_RATE)
                     ab = geti(f, MediaFormat.KEY_BIT_RATE).toLong()
-                    if (dur == 0L && f.containsKey(MediaFormat.KEY_DURATION)) dur = f.getLong(MediaFormat.KEY_DURATION) / 1000
+                    if (dur <= 0L && f.containsKey(MediaFormat.KEY_DURATION)) dur = f.getLong(MediaFormat.KEY_DURATION) / 1000
                 }
             }
-            if ((fps <= 0f && vm.isNotEmpty()) || dur == 0L) {
+            if ((fps <= 0f && vm.isNotEmpty()) || dur <= 0L) {
                 val r = MediaMetadataRetriever()
                 try {
                     r.setDataSource(c, u)
                     val fc = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toLongOrNull() ?: 0L
                     val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    if (fc > 0L) frameCount = fc
                     if (fps <= 0f && fc > 0 && d > 0) fps = fc * 1000f / d
-                    if (dur == 0L) dur = d
+                    if (dur <= 0L && d > 0L) dur = d
                 } catch (e: Exception) {
                 } finally {
                     r.release()
@@ -266,6 +270,18 @@ object VideoInfo {
             }
             if (fps <= 0f && videoTrackIdx >= 0) {
                 fps = estimateFpsFromExtractor(ex, videoTrackIdx)
+            }
+            if (dur <= 0L && videoTrackIdx >= 0) {
+                dur = estimateDurationMsFromExtractor(ex, videoTrackIdx, fps)
+            }
+            if (dur <= 0L && audioTrackIdx >= 0) {
+                if (videoTrackIdx >= 0) {
+                    try { ex.unselectTrack(videoTrackIdx) } catch (_: Exception) {}
+                }
+                dur = estimateDurationMsFromExtractor(ex, audioTrackIdx, 0f)
+            }
+            if (dur <= 0L && frameCount > 0L && fps > 0f) {
+                dur = (frameCount * 1000.0 / fps).toLong()
             }
             if (rot == 90 || rot == 270) {
                 val t = w
@@ -279,6 +295,36 @@ object VideoInfo {
         }
         cache[key] = info
         return info
+    }
+
+    private fun estimateDurationMsFromExtractor(ex: MediaExtractor, trackIdx: Int, fps: Float): Long {
+        if (trackIdx < 0) return 0L
+        return try {
+            ex.selectTrack(trackIdx)
+            // Fast jump near end (100 hours in us) to read actual final frame PTS
+            ex.seekTo(360_000_000_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            var maxPtsUs = ex.sampleTime
+            if (maxPtsUs < 0L) {
+                ex.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                maxPtsUs = ex.sampleTime
+            }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 800L
+            var steps = 0
+            while (steps < 60_000 && android.os.SystemClock.elapsedRealtime() < deadline) {
+                val t = ex.sampleTime
+                if (t > maxPtsUs) maxPtsUs = t
+                if (!ex.advance()) break
+                steps++
+            }
+            try { ex.unselectTrack(trackIdx) } catch (_: Exception) {}
+            if (maxPtsUs > 0L) {
+                val oneFrameMs = if (fps in 1f..240f) (1000f / fps).toLong() else 0L
+                (maxPtsUs / 1000L) + oneFrameMs
+            } else 0L
+        } catch (_: Exception) {
+            try { ex.unselectTrack(trackIdx) } catch (_: Exception) {}
+            0L
+        }
     }
 
     // list ke liye: background me jaanch, phir done()
