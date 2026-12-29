@@ -2601,18 +2601,22 @@ class MainActivity : Activity() {
             brandRow.orientation = LinearLayout.HORIZONTAL
             brandRow.gravity = Gravity.CENTER_VERTICAL
 
+            val iconBox = FrameLayout(this)
+            iconBox.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(8).toFloat())
+                }
+            }
+            iconBox.clipToOutline = true
             val appIcon = ImageView(this)
             appIcon.scaleType = ImageView.ScaleType.CENTER_CROP
             appIcon.setImageResource(R.drawable.ic_brand_header)
-            appIcon.outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: android.graphics.Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(6).toFloat())
-                }
-            }
-            appIcon.clipToOutline = true
-            val iconLp = LinearLayout.LayoutParams(dp(24), dp(24))
-            iconLp.marginEnd = dp(5)
-            brandRow.addView(appIcon, iconLp)
+            appIcon.scaleX = 1.32f
+            appIcon.scaleY = 1.32f
+            iconBox.addView(appIcon, FrameLayout.LayoutParams(MP, MP))
+            val iconLp = LinearLayout.LayoutParams(dp(34), dp(34))
+            iconLp.marginEnd = dp(6)
+            brandRow.addView(iconBox, iconLp)
             val blinkAnim = android.animation.ObjectAnimator.ofFloat(appIcon, "alpha", 1f, 0.55f).apply {
                 duration = 1100L
                 repeatMode = android.animation.ValueAnimator.REVERSE
