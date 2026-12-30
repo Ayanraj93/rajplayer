@@ -2791,9 +2791,11 @@ class MainActivity : Activity() {
                                 .setMessage("Current plan ($stLabel) will be logged out from this device. You can switch to Monthly/Lifetime or log in again anytime.")
                                 .setNegativeButton("Cancel", null)
                                 .setPositiveButton("Logout") { _, _ ->
-                                    ProManager.logoutLicense(this)
-                                    toast("License logged out. You can now switch plans.")
-                                    showHome()
+                                    toast("Server se logout confirm ho raha hai...")
+                                    ProManager.logoutLicenseOnlineAsync(this) { ok, msg ->
+                                        toast(msg)
+                                        if (ok) showHome()
+                                    }
                                 }
                                 .show()
                         }

@@ -44,6 +44,7 @@ class AudioActivity : Activity() {
     private val WC = ViewGroup.LayoutParams.WRAP_CONTENT
 
     private lateinit var titleTv: TextView
+    private var audioRgbBorderView: RgbBorderView? = null
     private lateinit var subTv: TextView
     private lateinit var curTv: TextView
     private lateinit var durTv: TextView
@@ -520,7 +521,12 @@ class AudioActivity : Activity() {
         col.addView(actionRow, LinearLayout.LayoutParams(MP, WC))
 
         root.addView(col, FrameLayout.LayoutParams(MP, MP))
-        if (Prefs.rgbBorder(this)) root.addView(RgbBorderView(this), FrameLayout.LayoutParams(MP, MP))
+        if (Prefs.rgbBorder(this)) {
+            val rb = RgbBorderView(this)
+            rb.visibility = if (videoSession) View.GONE else View.VISIBLE
+            audioRgbBorderView = rb
+            root.addView(rb, FrameLayout.LayoutParams(MP, MP))
+        }
         setContentView(root)
         val audioBarsGesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
@@ -800,6 +806,8 @@ class AudioActivity : Activity() {
         }
         switchingToVideo = false
         Engine.modeSwitching = false
+        val isVideoBg = intent.getBooleanExtra("fromVideo", false) || Prefs.audioModeSession(this) || audioModeSession
+        audioRgbBorderView?.visibility = if (Prefs.rgbBorder(this) && !isVideoBg) View.VISIBLE else View.GONE
         if (Engine.active) onItem()
     }
 

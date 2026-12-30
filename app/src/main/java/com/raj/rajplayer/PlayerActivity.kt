@@ -788,6 +788,7 @@ open class PlayerActivity : Activity() {
         atomic?.setPaused(true)
         syncSpeedFromEngine()
         updateAudioMode()
+        applyPlayerRgbBorder()
         audioModePanel.visibility = View.VISIBLE
         audioModePanel.bringToFront()
         if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
@@ -813,6 +814,7 @@ open class PlayerActivity : Activity() {
         touchView.visibility = View.VISIBLE
         atomic?.visibility = View.VISIBLE
         atomic?.setPaused(rate > 2f || Engine.liveIsSwDecoder)
+        applyPlayerRgbBorder()
         val targetOri = savedOrientationBeforeAudio
         savedOrientationBeforeAudio = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (targetOri != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
@@ -1315,7 +1317,7 @@ open class PlayerActivity : Activity() {
 
     private fun applyOverBrightnessOverlay(brightValue: Float) {
         overBrightView?.visibility = View.GONE
-        val gain = if (brightValue > 1f) 1f + ((brightValue - 1f) * 0.65f).coerceIn(0f, 0.65f) else 1f
+        val gain = if (brightValue > 1f) 1f + (brightValue - 1f).coerceIn(0f, 1f) else 1f
         ColorGrade.extraLightGain = gain
         if (gain > 1.001f && !ColorGrade.hasTexture(layout)) {
             mp.attachViews(layout, null, true, true)
@@ -1326,7 +1328,7 @@ open class PlayerActivity : Activity() {
     }
 
     private fun applyPlayerRgbBorder() {
-        val want = Prefs.playerRgbBorder(this)
+        val want = Prefs.playerRgbBorder(this) && !audioMode
         val target: android.view.ViewGroup = if (::root.isInitialized) root
         else (findViewById<android.view.ViewGroup>(android.R.id.content) ?: return)
         if (want) {
@@ -2620,6 +2622,7 @@ open class PlayerActivity : Activity() {
                 layout.visibility = View.VISIBLE
                 touchView.visibility = View.VISIBLE
                 atomic?.visibility = View.VISIBLE
+                applyPlayerRgbBorder()
                 attachVideo()
                 syncSpeedFromEngine()
                 showControls()
@@ -2638,6 +2641,7 @@ open class PlayerActivity : Activity() {
                 layout.visibility = View.VISIBLE
                 touchView.visibility = View.VISIBLE
                 atomic?.visibility = View.VISIBLE
+                applyPlayerRgbBorder()
                 attachVideo()
                 syncSpeedFromEngine()
                 showControls()

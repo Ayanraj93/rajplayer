@@ -37,6 +37,10 @@ object MonetizationConfig {
     // HTTPS license verification & dynamic pricing endpoints (Cloudflare Workers)
     const val LICENSE_VERIFY_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/verify-license"
     const val REMOTE_CONFIG_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/config"
+    const val LICENSE_HEARTBEAT_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/api/heartbeat"
+    const val LICENSE_LOGOUT_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/api/logout"
+    const val USER_PORTAL_URL = "https://lucky-night-2560.singhjiwanraj123456.workers.dev/my-license"
+    const val HEARTBEAT_INTERVAL_MS = 6L * 60L * 60L * 1000L
 
     // Smart Ad Pacing & Earning Rules (AdMob Policy-Safe)
     const val FREE_FIRST_LAUNCHES = 1                   // 1st install open = 0 ads; 2nd open onwards = ads ON

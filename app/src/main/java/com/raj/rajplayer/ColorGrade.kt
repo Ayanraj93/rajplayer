@@ -102,24 +102,27 @@ object ColorGrade {
 
     fun apply(c: Context, root: View?) {
         val tv = findTexture(root) ?: return
-        val gain = extraLightGain.coerceIn(1f, 1.75f)
+        val boost = (extraLightGain - 1f).coerceIn(0f, 1f)
         val gradingOn = on(c)
-        if (gradingOn || gain > 1.001f) {
+        if (gradingOn || boost > 0.001f) {
             val h = if (gradingOn) hdrLevel(c) else 0
             val b = if (gradingOn) bright(c) else 0
             val con = if (gradingOn) contrast(c) else 100
             val s = if (gradingOn) sat(c) else 100
             val w = if (gradingOn) warm(c) else 0
             val sh = if (gradingOn) shadow(c) else 0
-            val gKey = Math.round(gain * 100)
+            val gKey = Math.round(boost * 100)
             val key = "$gradingOn:$h:$b:$con:$s:$w:$sh:$gKey"
             if (cachedFilterKey != key || cachedColorFilter == null) {
                 val m = if (gradingOn) matrixPro(h, b, con, s, w, sh) else ColorMatrix()
-                if (gain > 1.001f) {
+                if (boost > 0.001f) {
+                    // Highlight-safe boost: lifts shadows & midtones without blowing out brights/HDR
+                    val scale = if (gradingOn) (1f + boost * 0.10f) else (1f + boost * 0.18f)
+                    val lift = if (gradingOn) (boost * 10f) else (boost * 14f)
                     m.postConcat(ColorMatrix(floatArrayOf(
-                        gain, 0f, 0f, 0f, 0f,
-                        0f, gain, 0f, 0f, 0f,
-                        0f, 0f, gain, 0f, 0f,
+                        scale, 0f, 0f, 0f, lift,
+                        0f, scale, 0f, 0f, lift,
+                        0f, 0f, scale, 0f, lift,
                         0f, 0f, 0f, 1f, 0f
                     )))
                 }

@@ -51,3 +51,6 @@
 -keep class com.google.android.gms.ads.AdView { *; }
 -dontwarn androidx.work.**
 -dontwarn androidx.startup.**
+
+# Keep Native JNI security bridge
+-keep class com.raj.rajplayer.NativeSec { *; }

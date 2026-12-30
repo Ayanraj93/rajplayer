@@ -637,6 +637,20 @@ object PaywallDialog {
         restorePanel.addView(actBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
+        val portalLink = TextView(activity).apply {
+            text = "Manage My Account / Devices (Gmail OTP)  ↗"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFF38BDF8.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(2))
+            setOnClickListener {
+                try {
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MonetizationConfig.USER_PORTAL_URL)))
+                } catch (_: Exception) {}
+            }
+        }
+        restorePanel.addView(portalLink)
         shell.addView(restorePanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(4)
             bottomMargin = dp(6)

@@ -1,6 +1,9 @@
 package com.raj.rajplayer
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,7 +15,11 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.Executors
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -33,6 +40,7 @@ object ProManager {
 
     private val pool = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
+    private val rng = SecureRandom()
 
     enum class Plan { FREE, REWARDED, MONTHLY, YEARLY, LIFETIME }
 
@@ -50,6 +58,30 @@ object ProManager {
         Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
     } catch (_: Exception) {
         "unknown"
+    }
+
+    private fun deviceModelName(): String {
+        val m = (Build.MANUFACTURER ?: "").trim()
+        val md = (Build.MODEL ?: "Android").trim()
+        return if (m.isNotEmpty() && !md.startsWith(m, ignoreCase = true)) "$m $md" else md
+    }
+
+    private fun isOnline(ctx: Context): Boolean {
+        return try {
+            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun randomNonceHex(): String {
+        val b = ByteArray(16)
+        rng.nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
     }
 
     private fun deriveKey(ctx: Context): ByteArray {
@@ -91,12 +123,55 @@ object ProManager {
         }
     }
 
+    private fun derInt(raw: ByteArray): ByteArray {
+        var i = 0
+        while (i < raw.size - 1 && raw[i] == 0.toByte()) i++
+        val trimmed = raw.copyOfRange(i, raw.size)
+        return if ((trimmed[0].toInt() and 0x80) != 0) byteArrayOf(0) + trimmed else trimmed
+    }
+
+    private fun p1363ToDer(sig64: ByteArray): ByteArray {
+        val r = derInt(sig64.copyOfRange(0, 32))
+        val s = derInt(sig64.copyOfRange(32, 64))
+        val body = byteArrayOf(0x02, r.size.toByte()) + r + byteArrayOf(0x02, s.size.toByte()) + s
+        return byteArrayOf(0x30, body.size.toByte()) + body
+    }
+
+    private fun verifyEcdsaLease(ctx: Context, token: String, nowWall: Long): JSONObject? {
+        return try {
+            if (!NativeSec.isReady()) return null
+            val parts = token.split(".")
+            if (parts.size != 3 || parts[0] != "ec1") return null
+            val rawSig = Base64.decode(parts[2], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+            if (rawSig.size != 64) return null
+            val pubDer = Base64.decode(NativeSec.leasePubKeyB64(), Base64.DEFAULT)
+            val pubKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(pubDer))
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(pubKey)
+            verifier.update(parts[1].toByteArray(Charsets.UTF_8))
+            if (!verifier.verify(p1363ToDer(rawSig))) return null
+
+            val payloadStr = String(
+                Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+                Charsets.UTF_8
+            )
+            val payload = JSONObject(payloadStr)
+            if (payload.optString("did", "") != deviceId(ctx)) return null
+            if (payload.optLong("exp", 0L) <= nowWall) return null
+            val boundSig = payload.optString("sig", "").lowercase()
+            if (boundSig.isNotEmpty() && !boundSig.equals(AppSecurity.getApkSha256(ctx), ignoreCase = true)) {
+                return null
+            }
+            payload
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun checkAndUpdateMaxWall(ctx: Context, nowWall: Long): Boolean {
         val c = readSigned(ctx, KEY_CLK_B, KEY_CLK_M)
         val lastMax = c?.optLong("maxWall", 0L) ?: 0L
-        if (lastMax > 0L && nowWall + 120_000L < lastMax) {
-            return false
-        }
+        if (lastMax > 0L && nowWall + 120_000L < lastMax) return false
         if (nowWall > lastMax + 30_000L || c == null) {
             writeSigned(ctx, KEY_CLK_B, KEY_CLK_M, JSONObject().put("maxWall", maxOf(nowWall, lastMax)))
         }
@@ -160,8 +235,7 @@ object ProManager {
                         .putString("l_url", lUrl)
                         .apply()
                     val cfg = RemotePlanConfig(
-                        mAmt,
-                        lAmt,
+                        mAmt, lAmt,
                         mUrl.ifBlank { MonetizationConfig.MONTHLY_PAYMENT_URL },
                         lUrl.ifBlank { MonetizationConfig.LIFETIME_PAYMENT_URL },
                         yAmt,
@@ -182,19 +256,23 @@ object ProManager {
         val clockOk = checkAndUpdateMaxWall(ctx, nowWall)
 
         val paid = readSigned(ctx, KEY_PAID_B, KEY_PAID_M)
-        if (paid != null) {
-            val planStr = paid.optString("plan", "")
-            val exp = paid.optLong("expiresAtMs", 0L)
-            if (planStr == "lifetime") {
-                return Status(Plan.LIFETIME, Long.MAX_VALUE, "LIFETIME PRO", true)
-            }
-            if (planStr == "monthly" && clockOk && nowWall < exp) {
-                val daysLeft = ((exp - nowWall) / 86_400_000L).coerceAtLeast(0L)
-                return Status(Plan.MONTHLY, exp, "MONTHLY PRO (${daysLeft}d left)", true)
-            }
-            if (planStr == "yearly" && clockOk && nowWall < exp) {
-                val daysLeft = ((exp - nowWall) / 86_400_000L).coerceAtLeast(0L)
-                return Status(Plan.YEARLY, exp, "YEARLY PRO (${daysLeft}d left)", true)
+        if (paid != null && clockOk) {
+            val leaseToken = paid.optString("leaseToken", "")
+            val leasePayload = if (leaseToken.isNotEmpty()) verifyEcdsaLease(ctx, leaseToken, nowWall) else null
+            if (leasePayload != null) {
+                val planStr = leasePayload.optString("plan", "")
+                val planExp = leasePayload.optLong("pexp", 0L)
+                if (planStr == "lifetime") {
+                    return Status(Plan.LIFETIME, Long.MAX_VALUE, "LIFETIME PRO", true)
+                }
+                if (planStr == "monthly" && nowWall < planExp) {
+                    val daysLeft = ((planExp - nowWall) / 86_400_000L).coerceAtLeast(0L)
+                    return Status(Plan.MONTHLY, planExp, "MONTHLY PRO (${daysLeft}d left)", true)
+                }
+                if (planStr == "yearly" && nowWall < planExp) {
+                    val daysLeft = ((planExp - nowWall) / 86_400_000L).coerceAtLeast(0L)
+                    return Status(Plan.YEARLY, planExp, "YEARLY PRO (${daysLeft}d left)", true)
+                }
             }
         }
 
@@ -233,9 +311,7 @@ object ProManager {
             android.widget.Toast.LENGTH_SHORT
         ).show()
         PaywallDialog.show(activity) {
-            if (isAdFree(activity)) {
-                onUnlocked()
-            }
+            if (isAdFree(activity)) onUnlocked()
         }
     }
 
@@ -245,7 +321,42 @@ object ProManager {
     }
 
     fun logoutLicense(ctx: Context) {
-        clearPaid(ctx)
+        logoutLicenseOnlineAsync(ctx) { _, _ -> }
+    }
+
+    fun logoutLicenseOnlineAsync(ctx: Context, onResult: (Boolean, String) -> Unit) {
+        AppSecurity.enforce(ctx)
+        val app = ctx.applicationContext
+        val paid = readSigned(app, KEY_PAID_B, KEY_PAID_M)
+        val key = paid?.optString("licenseKey", "") ?: ""
+        if (key.isBlank()) {
+            clearPaid(app)
+            ui.post { onResult(true, "Already logged out.") }
+            return
+        }
+        if (!isOnline(app)) {
+            ui.post { onResult(false, "Logout ke liye internet zaroori hai. Network ON karke dobara try karein.") }
+            return
+        }
+        pool.execute {
+            val payload = JSONObject()
+                .put("licenseKey", key)
+                .put("deviceId", deviceId(app))
+                .put("deviceModel", deviceModelName())
+                .put("packageName", app.packageName)
+                .put("apkSha256", AppSecurity.getApkSha256(app))
+                .toString()
+            val (code, json) = signedPost(MonetizationConfig.LICENSE_LOGOUT_URL, payload)
+            val ok = code in 200..299 && json != null && json.optBoolean("logoutRecorded", false)
+            if (ok) {
+                clearPaid(app)
+                ui.post { onResult(true, "Logged out safely! App ab Normal mode mein switch ho gaya hai.") }
+            } else {
+                val err = json?.optString("message", "")?.takeIf { it.isNotBlank() }
+                    ?: "Server se logout confirm nahi ho paya. Internet check karke dobara try karein."
+                ui.post { onResult(false, err) }
+            }
+        }
     }
 
     fun currentLicenseKey(ctx: Context): String {
@@ -271,99 +382,124 @@ object ProManager {
         val app = ctx.applicationContext
         val key = rawKey.trim()
         if (key.length < 6) {
-            onResult(false, "Valid license key / order ID dalein (kam se kam 6 characters).")
+            onResult(false, "Valid license key / payment ID dalein (kam se kam 6 characters).")
             return
         }
         val endpoint = MonetizationConfig.LICENSE_VERIFY_URL.trim()
         if (!endpoint.startsWith("https://")) {
-            onResult(false, "Payment / License server abhi configure nahi hua hai (MonetizationConfig.kt dekhein).")
+            onResult(false, "License server configure nahi hua hai.")
             return
         }
         pool.execute {
-            val (ok, msg) = verifyWithServer(app, endpoint, key, clearOnInvalid = false)
+            val (ok, msg) = verifyWithServer(app, endpoint, key)
             ui.post { onResult(ok, msg) }
         }
     }
 
     fun refreshLicenseIfDueAsync(ctx: Context) {
         val app = ctx.applicationContext
-        val endpoint = MonetizationConfig.LICENSE_VERIFY_URL.trim()
-        if (!endpoint.startsWith("https://")) return
+        if (!isOnline(app)) return
         val paid = readSigned(app, KEY_PAID_B, KEY_PAID_M) ?: return
         val key = paid.optString("licenseKey", "")
         val lastCheck = paid.optLong("lastCheckMs", 0L)
         val now = System.currentTimeMillis()
-        if (key.length < 6 || now - lastCheck < MonetizationConfig.LICENSE_RECHECK_INTERVAL_MS) return
+        if (key.length < 6 || now - lastCheck < MonetizationConfig.HEARTBEAT_INTERVAL_MS) return
         pool.execute {
-            verifyWithServer(app, endpoint, key, clearOnInvalid = true)
-        }
-    }
-
-    private fun verifyWithServer(
-        app: Context,
-        endpoint: String,
-        licenseKey: String,
-        clearOnInvalid: Boolean
-    ): Pair<Boolean, String> {
-        var conn: HttpURLConnection? = null
-        return try {
-            val body = JSONObject()
-                .put("licenseKey", licenseKey)
+            val payload = JSONObject()
+                .put("licenseKey", key)
                 .put("deviceId", deviceId(app))
+                .put("deviceModel", deviceModelName())
                 .put("packageName", app.packageName)
                 .put("apkSha256", AppSecurity.getApkSha256(app))
                 .toString()
+            val (code, json) = signedPost(MonetizationConfig.LICENSE_HEARTBEAT_URL, payload)
+            if (json == null) return@execute
+            if (json.optBoolean("forceLogout", false)) {
+                clearPaid(app)
+                return@execute
+            }
+            if (code in 200..299 && json.optBoolean("ok", false)) {
+                val leaseToken = json.optString("leaseToken", "")
+                val verified = verifyEcdsaLease(app, leaseToken, System.currentTimeMillis())
+                if (verified != null) {
+                    paid.put("leaseToken", leaseToken)
+                    paid.put("expiresAtMs", json.optLong("expiresAtMs", paid.optLong("expiresAtMs", 0L)))
+                    paid.put("lastCheckMs", System.currentTimeMillis())
+                    writeSigned(app, KEY_PAID_B, KEY_PAID_M, paid)
+                    checkAndUpdateMaxWall(app, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private fun signedPost(endpoint: String, bodyJson: String): Pair<Int, JSONObject?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            if (!NativeSec.isReady()) return 0 to null
+            val ts = System.currentTimeMillis().toString()
+            val nonce = randomNonceHex()
+            val sig = NativeSec.signApiPayload(ts, nonce, bodyJson)
+            if (sig.isEmpty()) return 0 to null
 
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 8000
+                connectTimeout = 9000
+                readTimeout = 9000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("X-LP-TS", ts)
+                setRequestProperty("X-LP-NONCE", nonce)
+                setRequestProperty("X-LP-SIG", sig)
             }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(bodyJson) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respText = if (stream != null) {
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            } else ""
-
-            if (code !in 200..299) {
-                return false to "Server error ($code). Kripya baad mein try karein."
-            }
-            val json = JSONObject(respText)
-            val valid = json.optBoolean("valid", false)
-            if (!valid) {
-                if (clearOnInvalid) clearPaid(app)
-                return false to json.optString("message", "License invalid ya expire ho chuka hai.")
-            }
-            val plan = json.optString("plan", "").lowercase()
-            if (plan != "monthly" && plan != "yearly" && plan != "lifetime") {
-                return false to "Invalid plan response from server."
-            }
-            val expRaw = json.optLong("expiresAtMs", 0L)
-            val expMs = if (plan == "lifetime") Long.MAX_VALUE else expRaw
-            if ((plan == "monthly" || plan == "yearly") && expMs <= System.currentTimeMillis()) {
-                if (clearOnInvalid) clearPaid(app)
-                val label = if (plan == "yearly") "Yearly" else "Monthly"
-                return false to "$label plan expire ho chuka hai."
-            }
-            val receipt = JSONObject()
-                .put("plan", plan)
-                .put("expiresAtMs", expMs)
-                .put("licenseKey", licenseKey)
-                .put("lastCheckMs", System.currentTimeMillis())
-            writeSigned(app, KEY_PAID_B, KEY_PAID_M, receipt)
-            checkAndUpdateMaxWall(app, System.currentTimeMillis())
-            true to when (plan) {
-                "lifetime" -> "Lifetime Pro activated!"
-                "yearly" -> "Yearly Pro activated!"
-                else -> "Monthly Pro activated!"
-            }
+            val txt = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
+            val obj = try { if (txt.isNotBlank()) JSONObject(txt) else null } catch (_: Exception) { null }
+            code to obj
         } catch (_: Exception) {
-            false to "Server connect nahi ho paya. Internet check karke dobara try karein."
+            0 to null
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
+    }
+
+    private fun verifyWithServer(app: Context, endpoint: String, licenseKey: String): Pair<Boolean, String> {
+        val body = JSONObject()
+            .put("licenseKey", licenseKey)
+            .put("deviceId", deviceId(app))
+            .put("deviceModel", deviceModelName())
+            .put("packageName", app.packageName)
+            .put("apkSha256", AppSecurity.getApkSha256(app))
+            .toString()
+
+        val (code, json) = signedPost(endpoint, body)
+        if (code == 0 || json == null) {
+            return false to "Server connect nahi ho paya. Internet check karke dobara try karein."
+        }
+        val valid = json.optBoolean("valid", false)
+        if (!valid) {
+            return false to json.optString("message", "License verify nahi hua ($code).")
+        }
+        val leaseToken = json.optString("leaseToken", "")
+        val now = System.currentTimeMillis()
+        val lease = verifyEcdsaLease(app, leaseToken, now)
+            ?: return false to "Security lease signature verify nahi hui."
+
+        val plan = lease.optString("plan", "").lowercase()
+        if (plan != "monthly" && plan != "yearly" && plan != "lifetime") {
+            return false to "Invalid plan response from server."
+        }
+        val planExp = lease.optLong("pexp", 0L)
+        val resolvedKey = json.optString("licenseKey", licenseKey).ifBlank { licenseKey }
+        val receipt = JSONObject()
+            .put("plan", plan)
+            .put("expiresAtMs", planExp)
+            .put("licenseKey", resolvedKey)
+            .put("leaseToken", leaseToken)
+            .put("lastCheckMs", now)
+        writeSigned(app, KEY_PAID_B, KEY_PAID_M, receipt)
+        checkAndUpdateMaxWall(app, now)
+        return true to json.optString("message", "Pro activated!")
     }
 }
