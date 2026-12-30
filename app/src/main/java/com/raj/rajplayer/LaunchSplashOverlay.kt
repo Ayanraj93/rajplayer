@@ -297,11 +297,11 @@ object LaunchSplashOverlay {
         fun startAnimation() {
             animator?.cancel()
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 2400L
+                duration = 5500L
                 interpolator = LinearInterpolator()
                 addUpdateListener { va ->
                     progress = va.animatedValue as Float
-                    if (progress >= 0.84f && isClickable) {
+                    if (progress >= 0.89f && isClickable) {
                         isClickable = false
                         isFocusable = false
                     }
@@ -422,11 +422,11 @@ object LaunchSplashOverlay {
             exitT: Float,
             masterAlpha: Float
         ) {
-            val popT = seg(t, 0.06f, 0.34f)
+            val popT = seg(t, 0.03f, 0.15f)
             if (popT <= 0.005f) return
 
             val popScale = easeOutBack(popT) * (1f + 0.04f * easeOutCubic(exitT))
-            val logoAlpha = (easeOutCubic(seg(t, 0.06f, 0.22f)) * masterAlpha).coerceIn(0f, 1f)
+            val logoAlpha = (easeOutCubic(seg(t, 0.03f, 0.10f)) * masterAlpha).coerceIn(0f, 1f)
             val half = baseHalf * popScale
             val corner = half * 0.44f
             logoRect.set(cx - half, cy - half, cx + half, cy + half)
@@ -518,7 +518,7 @@ object LaunchSplashOverlay {
                     logoRect.bottom + pad
                 )
                 val ringCorner = corner + pad * 0.85f
-                mat1.setRotate(t * 460f)
+                mat1.setRotate(t * 1050f)
                 mat1.postTranslate(cx, cy)
                 sweep.setLocalMatrix(mat1)
                 strokePaint.shader = sweep
@@ -601,11 +601,11 @@ object LaunchSplashOverlay {
         ) {
             val step = cardW + gap
             val centers = floatArrayOf(centerX - step, centerX, centerX + step)
-            val starts = floatArrayOf(0.46f, 0.52f, 0.58f)
+            val starts = floatArrayOf(0.20f, 0.23f, 0.26f)
             val tints = intArrayOf(0xFF7CA6FF.toInt(), 0xFF66E0FF.toInt(), 0xFFC07CFF.toInt())
 
             for (i in 0..2) {
-                val bt = seg(t, starts[i], starts[i] + 0.18f)
+                val bt = seg(t, starts[i], starts[i] + 0.09f)
                 if (bt <= 0.005f) continue
                 val eBack = easeOutBack(bt)
                 val alpha = (easeOutCubic(bt) * masterAlpha).coerceIn(0f, 1f)
@@ -664,8 +664,8 @@ object LaunchSplashOverlay {
                         fillPaint.color = withAlpha(0xFFFFFFFF.toInt(), (245 * alpha).toInt())
                         canvas.drawPath(speakerPath, fillPaint)
 
-                        val pulse1 = 0.55f + 0.45f * sin(t * 22f)
-                        val pulse2 = 0.55f + 0.45f * sin(t * 22f - 1.1f)
+                        val pulse1 = 0.55f + 0.45f * sin(t * 48f)
+                        val pulse2 = 0.55f + 0.45f * sin(t * 48f - 1.1f)
                         strokePaint.shader = null
                         strokePaint.strokeWidth = 2.0f * s
 
@@ -689,7 +689,7 @@ object LaunchSplashOverlay {
                         val rCy = by - 10.5f * s
                         val ringR = 11.2f * s
                         badgeRgbSweep?.let { rs ->
-                            mat1.setRotate(t * 540f)
+                            mat1.setRotate(t * 1240f)
                             mat1.postTranslate(rCx, rCy)
                             rs.setLocalMatrix(mat1)
                             strokePaint.shader = rs
@@ -718,7 +718,7 @@ object LaunchSplashOverlay {
             if (w <= 0f || h <= 0f) return
 
             val t = progress
-            val exitT = seg(t, 0.84f, 1.00f)
+            val exitT = seg(t, 0.89f, 1.00f)
             val masterAlpha = (1f - easeOutCubic(exitT)).coerceIn(0f, 1f)
             if (masterAlpha <= 0.005f) return
 
@@ -734,10 +734,10 @@ object LaunchSplashOverlay {
             bgPaint.shader = null
 
             // 2. Flowing top & bottom neon RGB energy waves
-            val waveIn = easeOutCubic(seg(t, 0.00f, 0.24f)) * masterAlpha
+            val waveIn = easeOutCubic(seg(t, 0.00f, 0.11f)) * masterAlpha
             if (waveIn > 0.01f) {
-                val flow = t * 5.2f
-                val shift = t * w * 0.85f
+                val flow = t * 11.5f
+                val shift = t * w * 1.9f
                 val topY = h * (if (isLand) 0.16f else 0.135f)
                 val botY = h * (if (isLand) 0.86f else 0.885f)
                 val amp = (if (isLand) 28f else 24f) * s
@@ -752,13 +752,13 @@ object LaunchSplashOverlay {
             }
 
             // 3. Subtle floating neon micro-sparks
-            val sparkAlpha = easeOutCubic(seg(t, 0.12f, 0.36f)) * masterAlpha
+            val sparkAlpha = easeOutCubic(seg(t, 0.05f, 0.16f)) * masterAlpha
             if (sparkAlpha > 0.01f) {
                 fillPaint.shader = null
                 for (sp in sparks) {
-                    val px = sp.xFrac * w + sin(t * 4f * sp.speed + sp.phase) * 14f * s
-                    val py = sp.yFrac * h - t * 18f * s * sp.speed
-                    val twinkle = 0.45f + 0.55f * sin(t * 15f + sp.phase)
+                    val px = sp.xFrac * w + sin(t * 9f * sp.speed + sp.phase) * 14f * s
+                    val py = sp.yFrac * h - t * 38f * s * sp.speed
+                    val twinkle = 0.45f + 0.55f * sin(t * 34f + sp.phase)
                     val a = sparkAlpha * twinkle
                     fillPaint.color = withAlpha(sp.color, (70 * a).toInt())
                     canvas.drawCircle(px, py, sp.radius * 2.8f, fillPaint)
@@ -813,7 +813,7 @@ object LaunchSplashOverlay {
             drawLogoSection(canvas, logoCx, logoCy, logoHalf, s, t, exitT, masterAlpha)
 
             // 6. Metallic "Love Player" Title + Diagonal Shimmer Sweep
-            val titleT = seg(t, 0.22f, 0.48f)
+            val titleT = seg(t, 0.10f, 0.21f)
             if (titleT > 0.005f) {
                 val eTitle = easeOutCubic(titleT)
                 val titleAlpha = (eTitle * masterAlpha).coerceIn(0f, 1f)
@@ -849,7 +849,9 @@ object LaunchSplashOverlay {
                 titlePaint.shader = null
 
                 // Animated diagonal light sweep across letters
-                val sweepT = seg(t, 0.36f, 0.78f)
+                val sweep1 = seg(t, 0.22f, 0.44f)
+                val sweep2 = seg(t, 0.56f, 0.78f)
+                val sweepT = if (sweep2 > 0.005f) sweep2 else sweep1
                 if (sweepT > 0.005f && sweepT < 0.995f) {
                     titleSweepShader?.let { sh ->
                         val tw = titlePaint.measureText("Love Player")
@@ -865,7 +867,7 @@ object LaunchSplashOverlay {
             }
 
             // 7. Expanding Glowing RGB Light Beam Divider
-            val beamT = seg(t, 0.30f, 0.56f)
+            val beamT = seg(t, 0.14f, 0.25f)
             if (beamT > 0.005f) {
                 val eBeam = easeOutCubic(beamT)
                 val halfW = (beamW * 0.5f) * eBeam
@@ -887,14 +889,14 @@ object LaunchSplashOverlay {
                 }
 
                 // Bright flare traveling along beam
-                val flareX = contentCx - halfW + (halfW * 2f) * ((t * 1.6f) % 1f)
+                val flareX = contentCx - halfW + (halfW * 2f) * ((t * 3.8f) % 1f)
                 fillPaint.shader = null
                 fillPaint.color = withAlpha(Color.WHITE, (180 * beamAlpha).toInt())
                 canvas.drawOval(flareX - 18f * s, beamY - 2.2f * s, flareX + 18f * s, beamY + 2.2f * s, fillPaint)
             }
 
             // 8. Feature Subtitle: ULTRA HD 4K • 300% BOOST • OFFLINE AI
-            val subT = seg(t, 0.38f, 0.60f)
+            val subT = seg(t, 0.17f, 0.27f)
             if (subT > 0.005f) {
                 val eSub = easeOutCubic(subT)
                 val subAlpha = (eSub * masterAlpha).coerceIn(0f, 1f)
