@@ -17,7 +17,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 18
-        versionName = "1.4-media3"
+        versionName = "1.4"
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"

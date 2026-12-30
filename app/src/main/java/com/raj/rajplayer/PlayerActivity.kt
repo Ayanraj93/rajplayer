@@ -1331,7 +1331,9 @@ open class PlayerActivity : Activity() {
         else (findViewById<android.view.ViewGroup>(android.R.id.content) ?: return)
         if (want) {
             val rb = playerRgbBorderView ?: RgbBorderView(this).also {
-                it.elevation = dp(80).toFloat()
+                it.videoOverlay = true
+                it.outlineProvider = null
+                it.elevation = 0f
                 it.translationZ = dp(80).toFloat()
                 playerRgbBorderView = it
             }

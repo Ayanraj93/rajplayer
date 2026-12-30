@@ -305,6 +305,8 @@ class AtomicView(ctx: Context, private val forVideo: Boolean = false) : View(ctx
 // Ghoomta hua RGB border (screen ke kinaare). Touch nahi pakadta.
 class RgbBorderView(ctx: Context) : View(ctx) {
 
+    var videoOverlay: Boolean = false
+
     private val d = ctx.resources.displayMetrics.density
     private val line = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -313,7 +315,7 @@ class RgbBorderView(ctx: Context) : View(ctx) {
     private var sweep: SweepGradient? = null
     private var angle = 0f
     private var running = false
-    private var last = 0L
+    private var lastMs = 0L
 
     private val colors = intArrayOf(
         0xFFFF1744.toInt(), 0xFFFF9100.toInt(), 0xFFFFEA00.toInt(), 0xFF00E676.toInt(),
@@ -324,24 +326,37 @@ class RgbBorderView(ctx: Context) : View(ctx) {
         isClickable = false
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        outlineProvider = null
         line.style = Paint.Style.STROKE
         glow.style = Paint.Style.STROKE
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        sweep = SweepGradient(w / 2f, h / 2f, colors, null)
+        if (w > 0 && h > 0) {
+            sweep = SweepGradient(w / 2f, h / 2f, colors, null)
+        }
     }
 
-    private val frameCb = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
+    private fun frameIntervalMs(): Long {
+        if (!videoOverlay) return 33L
+        return when {
+            Engine.liveIsSwDecoder && Engine.active -> 100L
+            Engine.active -> 50L
+            else -> 66L
+        }
+    }
+
+    private val tickRun = object : Runnable {
+        override fun run() {
             if (!running) return
-            if (last == 0L) last = frameTimeNanos
-            val dt = (frameTimeNanos - last) / 1_000_000_000f
-            last = frameTimeNanos
-            angle = (angle + dt.coerceAtMost(0.1f) * 90f) % 360f
+            val now = android.os.SystemClock.uptimeMillis()
+            if (lastMs == 0L) lastMs = now
+            val dt = ((now - lastMs) / 1000f).coerceIn(0f, 0.25f)
+            lastMs = now
+            angle = (angle + dt * 90f) % 360f
             invalidate()
-            Choreographer.getInstance().postFrameCallback(this)
+            postDelayed(this, frameIntervalMs())
         }
     }
 
@@ -349,11 +364,12 @@ class RgbBorderView(ctx: Context) : View(ctx) {
         val want = isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
         if (want && !running) {
             running = true
-            last = 0L
-            Choreographer.getInstance().postFrameCallback(frameCb)
+            lastMs = 0L
+            removeCallbacks(tickRun)
+            post(tickRun)
         } else if (!want && running) {
             running = false
-            Choreographer.getInstance().removeFrameCallback(frameCb)
+            removeCallbacks(tickRun)
         }
     }
 
@@ -372,6 +388,11 @@ class RgbBorderView(ctx: Context) : View(ctx) {
         syncLoop()
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncLoop()
+    }
+
     override fun onDraw(canvas: Canvas) {
         if (sweep == null && width > 0 && height > 0) {
             sweep = SweepGradient(width / 2f, height / 2f, colors, null)
@@ -384,16 +405,24 @@ class RgbBorderView(ctx: Context) : View(ctx) {
         val sw = 3f * d
         val rad = 26f * d
         r.set(sw / 2f, sw / 2f, width - sw / 2f, height - sw / 2f)
-        glow.strokeWidth = sw * 5f
-        glow.alpha = 40
-        canvas.drawRoundRect(r, rad, rad, glow)
-        glow.strokeWidth = sw * 2.5f
-        glow.alpha = 88
-        canvas.drawRoundRect(r, rad, rad, glow)
-        glow.strokeWidth = sw * 1.45f
-        glow.alpha = 125
-        canvas.drawRoundRect(r, rad, rad, glow)
-        line.strokeWidth = sw
-        canvas.drawRoundRect(r, rad, rad, line)
+        if (videoOverlay && Engine.liveIsSwDecoder) {
+            glow.strokeWidth = sw * 3.2f
+            glow.alpha = 72
+            canvas.drawRoundRect(r, rad, rad, glow)
+            line.strokeWidth = sw
+            canvas.drawRoundRect(r, rad, rad, line)
+        } else {
+            glow.strokeWidth = sw * 5f
+            glow.alpha = 40
+            canvas.drawRoundRect(r, rad, rad, glow)
+            glow.strokeWidth = sw * 2.5f
+            glow.alpha = 88
+            canvas.drawRoundRect(r, rad, rad, glow)
+            glow.strokeWidth = sw * 1.45f
+            glow.alpha = 125
+            canvas.drawRoundRect(r, rad, rad, glow)
+            line.strokeWidth = sw
+            canvas.drawRoundRect(r, rad, rad, line)
+        }
     }
 }

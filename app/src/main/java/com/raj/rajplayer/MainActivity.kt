@@ -174,7 +174,11 @@ class MainActivity : Activity() {
         frame.post { AdManager.attachBanner(this, frame) }
         Engine.bgAudio = Prefs.bgAudio(this)
         ui.postDelayed({ Engine.ensure(applicationContext) }, 400)
-        if (handleIncoming(intent)) finish()
+        if (handleIncoming(intent)) {
+            finish()
+        } else {
+            LaunchSplashOverlay.showIfColdStart(this)
+        }
     }
 
     private fun startSettingsGearAnimation() {

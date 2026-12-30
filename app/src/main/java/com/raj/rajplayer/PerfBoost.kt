@@ -255,8 +255,8 @@ object PerfBoost {
 
         if (isSwDec && playbackActive) {
             // Avoid aggressive ADPF/voltage pinning during heavy SW decode to prevent thermal throttling
-            if (playbackTid > 0) setPrioritySafe(playbackTid, Process.THREAD_PRIORITY_AUDIO)
-            setPrioritySafe(uiTid, Process.THREAD_PRIORITY_DEFAULT)
+            if (playbackTid > 0) setPrioritySafe(playbackTid, if (isAv1) Process.THREAD_PRIORITY_URGENT_AUDIO else Process.THREAD_PRIORITY_AUDIO)
+            setPrioritySafe(uiTid, if (activeUi) Process.THREAD_PRIORITY_DISPLAY else Process.THREAD_PRIORITY_DEFAULT)
             applyRefreshRate(act, activeUi)
             main.removeCallbacks(pulseRun)
             releaseSession()
