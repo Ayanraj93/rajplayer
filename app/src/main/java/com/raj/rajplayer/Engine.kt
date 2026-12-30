@@ -34,6 +34,25 @@ import androidx.media3.common.util.UnstableApi
 @OptIn(UnstableApi::class)
 object Engine {
     interface Listener { fun onItemChanged() }
+    data class PendingQueue(val uris: List<Uri>, val names: List<String>, val index: Int)
+    @Volatile private var pendingQueue: PendingQueue? = null
+    @Volatile private var pendingToken: Long = 0L
+
+    fun stageQueue(uris: List<Uri>, nm: List<String>, index: Int): Long {
+        val tok = System.nanoTime()
+        pendingQueue = PendingQueue(
+            uris = uris.toList(),
+            names = nm.toList(),
+            index = index.coerceIn(0, (uris.size - 1).coerceAtLeast(0))
+        )
+        pendingToken = tok
+        return tok
+    }
+
+    fun getStagedQueue(token: Long): PendingQueue? {
+        if (token == 0L || token != pendingToken) return null
+        return pendingQueue
+    }
 
     var mp: MediaPlayer? = null
     var items: List<Uri> = emptyList()
@@ -515,24 +534,26 @@ object Engine {
     fun setQueue(ctx: Context, uris: List<Uri>, nm: List<String>, index: Int, video: Boolean) {
         if (uris.isEmpty()) return
         ensure(ctx)
-        items = uris
-        names = nm
+        saveProgress()
+        items = uris.toList()
+        names = nm.toList()
         isVideo = video
+        idx = index.coerceIn(0, items.size - 1)
         droppedFrames = 0L
         liveRenderedFps = 0f
         fpsWinStartMs = 0L
         fpsWinFrames = 0
         renderedFrames = 0L
-        loadAt(ctx, index.coerceIn(0, uris.size - 1))
+        loadAt(ctx, idx, saveCurrent = false)
     }
 
-    fun cur(): Uri = items[idx]
+    fun cur(): Uri = items.getOrNull(idx) ?: items.first()
     fun isPlaying(): Boolean = mp?.isPlaying == true
 
-    fun loadAt(ctx: Context, i: Int) {
+    fun loadAt(ctx: Context, i: Int, saveCurrent: Boolean = true) {
         val p = ensure(ctx)
         if (items.isEmpty()) return
-        saveProgress()
+        if (saveCurrent) saveProgress()
         idx = i.coerceIn(0, items.size - 1)
         val uri = items[idx]
         title = names.getOrNull(idx) ?: nameOf(app, uri)
@@ -582,6 +603,7 @@ object Engine {
 
     private fun onEnded() {
         if (items.isEmpty()) return
+        idx = idx.coerceIn(0, items.size - 1)
         Prefs.setPos(app, items[idx].toString(), 0L)
         val rep = Prefs.repeatFor(app, isVideo)
         when {
@@ -661,7 +683,8 @@ object Engine {
     fun saveProgress() {
         val p = mp ?: return
         if (!active || items.isEmpty()) return
-        val len = p.getLength(); val t = p.getTime(); val key = items[idx].toString()
+        val curUri = items.getOrNull(idx) ?: return
+        val len = p.getLength(); val t = p.getTime(); val key = curUri.toString()
         if (!isVideo && !Prefs.audioResume(app)) Prefs.setPos(app, key, 0L) else if (len > 0 && t > 5000 && t < len - 5000) Prefs.setPos(app, key, t) else Prefs.setPos(app, key, 0L)
     }
     fun sleep(minutes: Int) { main.removeCallbacks(sleepRun); if (minutes > 0) main.postDelayed(sleepRun, minutes * 60000L) }

@@ -245,15 +245,22 @@ class AudioActivity : Activity() {
         var index = 0
         if (!cont) {
             val u0 = intent.data
-            if (u0 == null) {
-                finish()
-                return
+            val staged = Engine.getStagedQueue(intent.getLongExtra("qtok", 0L))
+            if (staged != null && staged.uris.isNotEmpty()) {
+                uris = staged.uris
+                names = if (staged.names.size == staged.uris.size) staged.names else emptyList()
+                index = staged.index.coerceIn(0, uris.size - 1)
+            } else {
+                if (u0 == null) {
+                    finish()
+                    return
+                }
+                val l = intent.getStringArrayListExtra("list")
+                uris = if (l != null && l.isNotEmpty()) l.map { Uri.parse(it) } else listOf(u0)
+                val nm = intent.getStringArrayListExtra("names")
+                names = if (nm != null && nm.size == uris.size) nm.toList() else emptyList()
+                index = intent.getIntExtra("idx", 0).coerceIn(0, (uris.size - 1).coerceAtLeast(0))
             }
-            val l = intent.getStringArrayListExtra("list")
-            uris = if (l != null && l.isNotEmpty()) l.map { Uri.parse(it) } else listOf(u0)
-            val nm = intent.getStringArrayListExtra("names")
-            names = if (nm != null && nm.size == uris.size) nm.toList() else emptyList()
-            index = intent.getIntExtra("idx", 0)
         }
 
         val tc = audioTextColor()
@@ -772,6 +779,24 @@ class AudioActivity : Activity() {
         if (intent.getBooleanExtra("fromVideo", false)) {
             audioModeSession = true
             Prefs.setAudioModeSession(this, true)
+        } else if (!intent.getBooleanExtra("cont", false)) {
+            val staged = Engine.getStagedQueue(intent.getLongExtra("qtok", 0L))
+            val u0 = intent.data
+            if (staged != null && staged.uris.isNotEmpty()) {
+                audioModeSession = false
+                Prefs.setAudioModeSession(this, false)
+                val nm = if (staged.names.size == staged.uris.size) staged.names else emptyList()
+                Engine.setQueue(this, staged.uris, nm, staged.index, false)
+            } else if (u0 != null) {
+                audioModeSession = false
+                Prefs.setAudioModeSession(this, false)
+                val l = intent.getStringArrayListExtra("list")
+                val uris = if (l != null && l.isNotEmpty()) l.map { Uri.parse(it) } else listOf(u0)
+                val nm = intent.getStringArrayListExtra("names")
+                val names = if (nm != null && nm.size == uris.size) nm.toList() else emptyList()
+                val idx = intent.getIntExtra("idx", 0).coerceIn(0, (uris.size - 1).coerceAtLeast(0))
+                Engine.setQueue(this, uris, names, idx, false)
+            }
         }
         switchingToVideo = false
         Engine.modeSwitching = false

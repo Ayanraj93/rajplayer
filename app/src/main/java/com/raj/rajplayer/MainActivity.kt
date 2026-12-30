@@ -1369,18 +1369,13 @@ class MainActivity : Activity() {
         val aud = isAudio(cur.uri)
         val fullQ = list.filter { isAudio(it.uri) == aud }
         val rawQi = fullQ.indexOfFirst { it.uri == cur.uri }.coerceAtLeast(0)
-        // Cap Intent queue window to prevent Android Binder TransactionTooLargeException crash
-        val maxWindow = 250
-        val start = (rawQi - maxWindow / 2).coerceAtLeast(0)
-        val end = (start + maxWindow).coerceAtMost(fullQ.size)
-        val q = fullQ.subList(start, end)
-        val qi = (rawQi - start).coerceIn(0, (q.size - 1).coerceAtLeast(0))
+        // Pass 100% full queue via Engine memory (no 250-item cap, no Binder TransactionTooLargeException)
+        val qToken = Engine.stageQueue(fullQ.map { it.uri }, fullQ.map { it.name }, rawQi)
         val cls: Class<*> = if (aud) AudioActivity::class.java else Orient.videoClass(this, cur.uri)
         val i = Intent(this, cls).apply {
             data = cur.uri
-            putStringArrayListExtra("list", ArrayList(q.map { it.uri.toString() }))
-            putStringArrayListExtra("names", ArrayList(q.map { it.name }))
-            putExtra("idx", qi)
+            putExtra("qtok", qToken)
+            putExtra("idx", rawQi)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         try {
@@ -1389,6 +1384,8 @@ class MainActivity : Activity() {
             try {
                 val fb = Intent(this, if (aud) AudioActivity::class.java else PlayerActivity::class.java).apply {
                     data = cur.uri
+                    putExtra("qtok", qToken)
+                    putExtra("idx", rawQi)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(fb)
