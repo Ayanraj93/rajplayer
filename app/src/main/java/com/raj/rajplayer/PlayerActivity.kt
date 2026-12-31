@@ -178,7 +178,8 @@ open class PlayerActivity : Activity() {
     private val boostArrows = mutableListOf<TextView>()
     private var boostAnim: android.animation.ValueAnimator? = null
     private var seekTarget = 0L
-    private var brightCur = 0.5f
+    private val defaultVideoBrightness = 0.20f
+    private var brightCur = 0.20f
     private var volCur = 0.5f
 
     // zoom
@@ -970,6 +971,9 @@ open class PlayerActivity : Activity() {
         }, {
             ColorGrade.apply(this, layout)
             applyHdrWindow()
+        }, { bVal ->
+            brightCur = bVal.coerceIn(0.01f, 1f)
+            applyOverBrightnessOverlay(brightCur)
         })
     }
 
@@ -1119,6 +1123,7 @@ open class PlayerActivity : Activity() {
         }
         val cu = Engine.cur()
         rate = 1f
+        if (!audioMode) applyDefaultVideoBrightness()
         titleTv.text = Engine.title
         if (audioMode && ::audioModeTitle.isInitialized) {
             audioModeTitle.text = Engine.title
@@ -1314,6 +1319,17 @@ open class PlayerActivity : Activity() {
 
     private var playerRgbBorderView: RgbBorderView? = null
     private var overBrightView: View? = null
+
+    private fun applyDefaultVideoBrightness() {
+        brightCur = defaultVideoBrightness
+        try {
+            val lp = window.attributes
+            lp.screenBrightness = defaultVideoBrightness
+            window.attributes = lp
+        } catch (_: Exception) {}
+        ColorGrade.extraLightGain = 1f
+        if (::layout.isInitialized) ColorGrade.apply(this, layout)
+    }
 
     private fun applyOverBrightnessOverlay(brightValue: Float) {
         overBrightView?.visibility = View.GONE
@@ -1568,6 +1584,8 @@ open class PlayerActivity : Activity() {
             val lp = window.attributes
             lp.screenBrightness = touchStartBright
             window.attributes = lp
+            brightCur = if (touchStartBright >= 0f) touchStartBright else defaultVideoBrightness
+            applyOverBrightnessOverlay(brightCur)
         } else if (gMode == 2 && touchStartVol >= 0) {
             audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, touchStartVol, 0)
         }
@@ -1722,7 +1740,7 @@ open class PlayerActivity : Activity() {
                     if (gMode == 1) {
                         if (brightCur <= 1f) {
                             val b = window.attributes.screenBrightness
-                            brightCur = if (b < 0f) 0.5f else b
+                            brightCur = if (b < 0f) defaultVideoBrightness else b
                         }
                     }
                     if (gMode == 2) {
@@ -1740,7 +1758,7 @@ open class PlayerActivity : Activity() {
                     seekTarget = (seekTarget - (dx * 100f).toLong()).coerceIn(0L, len)
                     showMsg(fmt(seekTarget) + " / " + fmt(len), 0xFFFF66A3.toInt())
                 } else if (gMode == 1) {
-                    brightCur = (brightCur + dy / hgt * 2.0f).coerceIn(0.02f, 2f)
+                    brightCur = (brightCur + dy / hgt * 2.0f).coerceIn(0.01f, 2f)
                     val lp = window.attributes
                     lp.screenBrightness = brightCur.coerceAtMost(1f)
                     window.attributes = lp
@@ -1871,6 +1889,7 @@ open class PlayerActivity : Activity() {
         iconCol = if (Prefs.hasOverride(this, Prefs.K_ICON)) Prefs.iconColor(this) else Color.WHITE
         val txtCol = Prefs.videoTextColor(this)
 
+        applyDefaultVideoBrightness()
         root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
