@@ -775,8 +775,9 @@ object Engine {
                         val removedBt = removedDevices.any { isBluetoothOutput(it) }
                         val btStillConnected = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBluetoothOutput(it) }
                         if (removedBt && !btStillConnected && (isPlaying() || resumeOnFocus)) {
-                            resumeAfterBluetooth = true
-                            resumeOnFocus = true
+                            val autoBt = Prefs.btAutoResume(app)
+                            resumeAfterBluetooth = autoBt
+                            resumeOnFocus = autoBt
                             if (isPlaying()) mp?.pause()
                             saveProgress()
                             notifyChanged()
@@ -786,7 +787,7 @@ object Engine {
 
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
                     main.post {
-                        if (addedDevices.any { isBluetoothOutput(it) } && resumeAfterBluetooth) {
+                        if (addedDevices.any { isBluetoothOutput(it) } && resumeAfterBluetooth && Prefs.btAutoResume(app)) {
                             requestFocus()
                         }
                     }

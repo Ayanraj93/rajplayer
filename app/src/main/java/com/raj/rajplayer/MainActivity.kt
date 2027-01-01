@@ -205,6 +205,14 @@ class MainActivity : Activity() {
             asked = false
             permissionGrantedAtPause = true
         }
+        ProManager.refreshLicenseIfDueAsync(this, force = true) { loggedOut, changed, msg ->
+            if (!isFinishing && !isDestroyed) {
+                if (msg != null) toast(msg)
+                if (loggedOut || changed) {
+                    if (inSettings) refreshSettings() else showHome()
+                }
+            }
+        }
         dirty = true
         if (inSettings) {
             stopSettingsGearAnimation()
@@ -3304,6 +3312,7 @@ class MainActivity : Activity() {
         val opts = arrayOf(
             "\uD83C\uDFA8 Customize Theme",
             "\u2699\uFE0F App Settings",
+            "\u2B50 Highlight Features (EN / HI)",
             "\u2728 Gesture Guide"
         )
         AlertDialog.Builder(this)
@@ -3312,7 +3321,8 @@ class MainActivity : Activity() {
                 when (which) {
                     0 -> openCustomizeThemeDialog()
                     1 -> showSettings()
-                    2 -> GestureGuideDialog.show(this) {}
+                    2 -> HighlightFeaturesDialog.show(this)
+                    3 -> GestureGuideDialog.show(this) {}
                 }
             }
             .show()
@@ -3449,6 +3459,7 @@ class MainActivity : Activity() {
         root.addView(spSb)
 
         // ==== SECTION 2: BACKGROUND PLAY ====
+        root.addView(button("\u2B50 Highlight Features (Bluetooth Auto-Play / EN-HI)", ac) { HighlightFeaturesDialog.show(this) })
         root.addView(label("2. Background Play", 18f, ac))
         toggle(root, "Video Background Play (on back/exit)", Prefs.videoBgPlay(this), ac) {
             Prefs.setVideoBgPlay(this, !Prefs.videoBgPlay(this))

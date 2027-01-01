@@ -2678,6 +2678,11 @@ open class PlayerActivity : Activity() {
     override fun onResume() {
         super.onResume()
         PerfBoost.attachActivity(this)
+        ProManager.refreshLicenseIfDueAsync(this, force = true) { loggedOut, _, msg ->
+            if (!isFinishing && !isDestroyed && loggedOut && msg != null) {
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
         Engine.playerForeground = true
         Engine.modeSwitching = false
         if (audioMode) {

@@ -396,14 +396,25 @@ object ProManager {
         }
     }
 
-    fun refreshLicenseIfDueAsync(ctx: Context) {
+    @Volatile private var lastHeartbeatAttemptMs: Long = 0L
+
+    fun refreshLicenseIfDueAsync(
+        ctx: Context,
+        force: Boolean = false,
+        onSynced: ((loggedOut: Boolean, changed: Boolean, msg: String?) -> Unit)? = null
+    ) {
         val app = ctx.applicationContext
         if (!isOnline(app)) return
         val paid = readSigned(app, KEY_PAID_B, KEY_PAID_M) ?: return
         val key = paid.optString("licenseKey", "")
+        if (key.length < 6) return
         val lastCheck = paid.optLong("lastCheckMs", 0L)
         val now = System.currentTimeMillis()
-        if (key.length < 6 || now - lastCheck < MonetizationConfig.HEARTBEAT_INTERVAL_MS) return
+        if (now - lastHeartbeatAttemptMs < 4_000L) return
+        if (!force && now - lastCheck < MonetizationConfig.HEARTBEAT_INTERVAL_MS) return
+        lastHeartbeatAttemptMs = now
+        val oldExp = paid.optLong("expiresAtMs", 0L)
+        val oldPlan = paid.optString("plan", "")
         pool.execute {
             val payload = JSONObject()
                 .put("licenseKey", key)
@@ -416,17 +427,33 @@ object ProManager {
             if (json == null) return@execute
             if (json.optBoolean("forceLogout", false)) {
                 clearPaid(app)
+                val reason = json.optString("reason", "")
+                val msg = when (reason) {
+                    "PLAN_INACTIVE" -> "Pro plan expired or revoked by Admin — switched to Normal mode."
+                    "LOGGED_OUT_REMOTELY" -> "Logged out from Admin / User Portal — switched to Normal mode."
+                    else -> "Pro session ended — switched to Normal mode."
+                }
+                ui.post { onSynced?.invoke(true, true, msg) }
                 return@execute
             }
             if (code in 200..299 && json.optBoolean("ok", false)) {
                 val leaseToken = json.optString("leaseToken", "")
                 val verified = verifyEcdsaLease(app, leaseToken, System.currentTimeMillis())
                 if (verified != null) {
+                    val newExp = verified.optLong("pexp", json.optLong("expiresAtMs", oldExp))
+                    val newPlan = verified.optString("plan", oldPlan)
+                    paid.put("plan", newPlan)
                     paid.put("leaseToken", leaseToken)
-                    paid.put("expiresAtMs", json.optLong("expiresAtMs", paid.optLong("expiresAtMs", 0L)))
+                    paid.put("expiresAtMs", newExp)
                     paid.put("lastCheckMs", System.currentTimeMillis())
                     writeSigned(app, KEY_PAID_B, KEY_PAID_M, paid)
                     checkAndUpdateMaxWall(app, System.currentTimeMillis())
+                    val changed = (newExp != oldExp) || (newPlan != oldPlan)
+                    if (changed) {
+                        ui.post { onSynced?.invoke(false, true, "Pro plan updated from server!") }
+                    } else {
+                        ui.post { onSynced?.invoke(false, false, null) }
+                    }
                 }
             }
         }
