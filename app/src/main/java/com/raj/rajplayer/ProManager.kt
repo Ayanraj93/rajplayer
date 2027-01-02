@@ -188,7 +188,15 @@ object ProManager {
         val monthlyPaymentUrl: String,
         val lifetimePaymentUrl: String,
         val yearlyPriceAmount: String = MonetizationConfig.YEARLY_PRICE_AMOUNT,
-        val yearlyPaymentUrl: String = MonetizationConfig.YEARLY_PAYMENT_URL
+        val yearlyPaymentUrl: String = MonetizationConfig.YEARLY_PAYMENT_URL,
+        val offerActive: Boolean = false,
+        val offerTitle: String = "",
+        val offerSubtitle: String = "",
+        val offerBadge: String = "",
+        val offerEndMs: Long = 0L,
+        val baseMonthlyAmountInr: Int = 0,
+        val baseYearlyAmountInr: Int = 0,
+        val baseLifetimeAmountInr: Int = 0
     )
 
     fun getCachedPlanConfig(ctx: Context): RemotePlanConfig {
@@ -199,7 +207,27 @@ object ProManager {
         val mUrl = sp.getString("m_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.MONTHLY_PAYMENT_URL
         val yUrl = sp.getString("y_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.YEARLY_PAYMENT_URL
         val lUrl = sp.getString("l_url", null)?.takeIf { it.isNotBlank() } ?: MonetizationConfig.LIFETIME_PAYMENT_URL
-        return RemotePlanConfig(mAmt, lAmt, mUrl, lUrl, yAmt, yUrl)
+        val endMs = sp.getLong("o_end", 0L)
+        val stillValid = sp.getBoolean("o_act", false) && (endMs == 0L || System.currentTimeMillis() < endMs)
+        val bm = sp.getInt("bm_inr", 0)
+        val by = sp.getInt("by_inr", 0)
+        val bl = sp.getInt("bl_inr", 0)
+        return RemotePlanConfig(
+            monthlyPriceAmount = if (stillValid) mAmt else (if (bm > 0) "₹$bm" else mAmt),
+            lifetimePriceAmount = if (stillValid) lAmt else (if (bl > 0) "₹$bl" else lAmt),
+            monthlyPaymentUrl = mUrl,
+            lifetimePaymentUrl = lUrl,
+            yearlyPriceAmount = if (stillValid) yAmt else (if (by > 0) "₹$by" else yAmt),
+            yearlyPaymentUrl = yUrl,
+            offerActive = stillValid,
+            offerTitle = if (stillValid) (sp.getString("o_title", "") ?: "") else "",
+            offerSubtitle = if (stillValid) (sp.getString("o_sub", "") ?: "") else "",
+            offerBadge = if (stillValid) (sp.getString("o_badge", "") ?: "") else "",
+            offerEndMs = if (stillValid) endMs else 0L,
+            baseMonthlyAmountInr = bm,
+            baseYearlyAmountInr = by,
+            baseLifetimeAmountInr = bl
+        )
     }
 
     fun fetchRemoteConfigAsync(ctx: Context, onUpdated: (RemotePlanConfig) -> Unit) {
@@ -226,6 +254,14 @@ object ProManager {
                     val mUrl = j.optString("monthlyPaymentUrl", "").trim()
                     val yUrl = j.optString("yearlyPaymentUrl", "").trim()
                     val lUrl = j.optString("lifetimePaymentUrl", "").trim()
+                    val oEnd = j.optLong("offerEndMs", 0L)
+                    val oAct = j.optBoolean("offerActive", false) && (oEnd == 0L || System.currentTimeMillis() < oEnd)
+                    val oTitle = if (oAct) j.optString("offerTitle", "").trim() else ""
+                    val oSub = if (oAct) j.optString("offerSubtitle", "").trim() else ""
+                    val oBadge = if (oAct) j.optString("offerBadge", "").trim() else ""
+                    val bm = j.optInt("baseMonthlyAmountInr", mInr)
+                    val by = j.optInt("baseYearlyAmountInr", yInr)
+                    val bl = j.optInt("baseLifetimeAmountInr", lInr)
                     app.getSharedPreferences("lp_remote_cfg_v1", Context.MODE_PRIVATE).edit()
                         .putString("m_amt", mAmt)
                         .putString("y_amt", yAmt)
@@ -233,13 +269,30 @@ object ProManager {
                         .putString("m_url", mUrl)
                         .putString("y_url", yUrl)
                         .putString("l_url", lUrl)
+                        .putBoolean("o_act", oAct)
+                        .putString("o_title", oTitle)
+                        .putString("o_sub", oSub)
+                        .putString("o_badge", oBadge)
+                        .putLong("o_end", oEnd)
+                        .putInt("bm_inr", bm)
+                        .putInt("by_inr", by)
+                        .putInt("bl_inr", bl)
                         .apply()
                     val cfg = RemotePlanConfig(
-                        mAmt, lAmt,
-                        mUrl.ifBlank { MonetizationConfig.MONTHLY_PAYMENT_URL },
-                        lUrl.ifBlank { MonetizationConfig.LIFETIME_PAYMENT_URL },
-                        yAmt,
-                        yUrl.ifBlank { MonetizationConfig.YEARLY_PAYMENT_URL }
+                        monthlyPriceAmount = mAmt,
+                        lifetimePriceAmount = lAmt,
+                        monthlyPaymentUrl = mUrl.ifBlank { MonetizationConfig.MONTHLY_PAYMENT_URL },
+                        lifetimePaymentUrl = lUrl.ifBlank { MonetizationConfig.LIFETIME_PAYMENT_URL },
+                        yearlyPriceAmount = yAmt,
+                        yearlyPaymentUrl = yUrl.ifBlank { MonetizationConfig.YEARLY_PAYMENT_URL },
+                        offerActive = oAct,
+                        offerTitle = oTitle,
+                        offerSubtitle = oSub,
+                        offerBadge = oBadge,
+                        offerEndMs = if (oAct) oEnd else 0L,
+                        baseMonthlyAmountInr = bm,
+                        baseYearlyAmountInr = by,
+                        baseLifetimeAmountInr = bl
                     )
                     ui.post { onUpdated(cfg) }
                 }

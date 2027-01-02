@@ -144,6 +144,60 @@ object PaywallDialog {
             bottomMargin = dp(14)
         })
 
+        // ---- Dynamic Live Offer Banner (Controlled remotely via Admin Panel /config API) ----
+        val offerBanner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFF2D1E0A.toInt(), 0xFF142923.toInt())
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), gold)
+            }
+        }
+        val offerTopRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val offerBadgeTv = TextView(activity).apply {
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFF111827.toInt())
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(goldLight, goldDeep)
+            ).apply { cornerRadius = dp(10).toFloat() }
+        }
+        val offerEndTv = TextView(activity).apply {
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(goldLight)
+            gravity = Gravity.END
+        }
+        offerTopRow.addView(offerBadgeTv)
+        offerTopRow.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+        offerTopRow.addView(offerEndTv)
+        offerBanner.addView(offerTopRow)
+        val offerTitleTv = TextView(activity).apply {
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(5), 0, 0)
+        }
+        offerBanner.addView(offerTitleTv)
+        val offerSubTv = TextView(activity).apply {
+            textSize = 11.5f
+            setTextColor(0xFFCBD5E1.toInt())
+            setPadding(0, dp(2), 0, 0)
+        }
+        offerBanner.addView(offerSubTv)
+        shell.addView(offerBanner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
+
         // ---- Feature Checklist Box ----
         val featBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,12 +287,14 @@ object PaywallDialog {
 
         data class PlanUi(
             val card: LinearLayout,
+            val strip: LinearLayout,
+            val topBadgeTv: TextView,
             val radio: TextView,
             val subtitleTv: TextView,
             val priceTv: TextView,
-            val origPriceTv: TextView?,
-            val discountBadgeTv: TextView?,
-            val savingsTv: TextView?,
+            val origPriceTv: TextView,
+            val discountBadgeTv: TextView,
+            val savingsTv: TextView,
             val isRecommended: Boolean
         )
 
@@ -258,56 +314,51 @@ object PaywallDialog {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
 
-            var discountBadgeTv: TextView? = null
-            var savingsTv: TextView? = null
-            if (topBadge != null || discountBadge != null || savingsChip != null) {
-                val strip = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                if (topBadge != null) {
-                    strip.addView(TextView(activity).apply {
-                        text = topBadge
-                        textSize = 9.5f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(0xFF111827.toInt())
-                        setPadding(dp(7), dp(2), dp(7), dp(2))
-                        background = GradientDrawable(
-                            GradientDrawable.Orientation.LEFT_RIGHT,
-                            intArrayOf(goldLight, goldDeep)
-                        ).apply { cornerRadius = dp(10).toFloat() }
-                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        rightMargin = dp(6)
-                    })
-                }
-                if (discountBadge != null) {
-                    discountBadgeTv = TextView(activity).apply {
-                        text = discountBadge
-                        textSize = 9.5f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(0xFF042F2E.toInt())
-                        setPadding(dp(7), dp(2), dp(7), dp(2))
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(10).toFloat()
-                            setColor(0xFF34D399.toInt())
-                        }
-                    }
-                    strip.addView(discountBadgeTv)
-                }
-                strip.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
-                if (savingsChip != null) {
-                    savingsTv = TextView(activity).apply {
-                        text = savingsChip
-                        textSize = 10.5f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(0xFF6EE7B7.toInt())
-                    }
-                    strip.addView(savingsTv)
-                }
-                card.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(7)
-                })
+            val strip = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = if (topBadge != null || discountBadge != null || savingsChip != null) View.VISIBLE else View.GONE
             }
+            val topBadgeTv = TextView(activity).apply {
+                text = topBadge ?: ""
+                visibility = if (topBadge != null) View.VISIBLE else View.GONE
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(0xFF111827.toInt())
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(goldLight, goldDeep)
+                ).apply { cornerRadius = dp(10).toFloat() }
+            }
+            strip.addView(topBadgeTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(6)
+            })
+            val discountBadgeTv = TextView(activity).apply {
+                text = discountBadge ?: ""
+                visibility = if (discountBadge != null) View.VISIBLE else View.GONE
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(0xFF042F2E.toInt())
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(0xFF34D399.toInt())
+                }
+            }
+            strip.addView(discountBadgeTv)
+            strip.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+            val savingsTv = TextView(activity).apply {
+                text = savingsChip ?: ""
+                visibility = if (savingsChip != null) View.VISIBLE else View.GONE
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(0xFF6EE7B7.toInt())
+            }
+            strip.addView(savingsTv)
+            card.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7)
+            })
 
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -343,16 +394,14 @@ object PaywallDialog {
                 gravity = Gravity.END
                 setPadding(dp(8), 0, 0, 0)
             }
-            var origPriceTv: TextView? = null
-            if (origPrice != null) {
-                origPriceTv = TextView(activity).apply {
-                    text = origPrice
-                    textSize = 11f
-                    setTextColor(0xFF64748B.toInt())
-                    paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-                }
-                right.addView(origPriceTv)
+            val origPriceTv = TextView(activity).apply {
+                text = origPrice ?: ""
+                visibility = if (origPrice != null) View.VISIBLE else View.GONE
+                textSize = 11f
+                setTextColor(0xFF64748B.toInt())
+                paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
             }
+            right.addView(origPriceTv)
             val priceTv = TextView(activity).apply {
                 text = priceAmount
                 textSize = 19f
@@ -368,7 +417,7 @@ object PaywallDialog {
             row.addView(right)
 
             card.addView(row)
-            return PlanUi(card, radio, subtitleTv, priceTv, origPriceTv, discountBadgeTv, savingsTv, isRecommended)
+            return PlanUi(card, strip, topBadgeTv, radio, subtitleTv, priceTv, origPriceTv, discountBadgeTv, savingsTv, isRecommended)
         }
 
         var planCfg = ProManager.getCachedPlanConfig(activity)
@@ -478,18 +527,98 @@ object PaywallDialog {
         lifetimeUi.card.setOnClickListener { selectedPlan = "lifetime"; paintSelection() }
         paintSelection()
 
+        fun formatOfferEndIst(ms: Long): String {
+            if (ms <= 0L) return ""
+            return try {
+                val sdf = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.US)
+                sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+                "⏳ Ends ${sdf.format(java.util.Date(ms))} IST"
+            } catch (_: Exception) { "" }
+        }
+
+        fun applyRemoteOfferUi(cfg: ProManager.RemotePlanConfig) {
+            planCfg = cfg
+            val mInr = parseInr(cfg.monthlyPriceAmount)
+            val yInr = parseInr(cfg.yearlyPriceAmount)
+            val lInr = parseInr(cfg.lifetimePriceAmount)
+            val offerOn = cfg.offerActive && (cfg.offerEndMs == 0L || System.currentTimeMillis() < cfg.offerEndMs)
+
+            if (offerOn) {
+                offerBanner.visibility = View.VISIBLE
+                offerBadgeTv.text = cfg.offerBadge.ifBlank { "SPECIAL OFFER" }
+                offerTitleTv.text = cfg.offerTitle.ifBlank { "Limited-Time Festival Offer" }
+                offerSubTv.text = cfg.offerSubtitle
+                offerSubTv.visibility = if (cfg.offerSubtitle.isNotBlank()) View.VISIBLE else View.GONE
+                val endTxt = formatOfferEndIst(cfg.offerEndMs)
+                offerEndTv.text = endTxt
+                offerEndTv.visibility = if (endTxt.isNotBlank()) View.VISIBLE else View.GONE
+            } else {
+                offerBanner.visibility = View.GONE
+            }
+
+            // Monthly
+            monthlyUi.priceTv.text = dispPrice(cfg.monthlyPriceAmount)
+            if (offerOn && cfg.baseMonthlyAmountInr > mInr && mInr > 0) {
+                val save = cfg.baseMonthlyAmountInr - mInr
+                val pct = Math.round((save * 100.0) / cfg.baseMonthlyAmountInr).toInt().coerceIn(1, 99)
+                monthlyUi.origPriceTv.text = formatInr(cfg.baseMonthlyAmountInr)
+                monthlyUi.origPriceTv.visibility = View.VISIBLE
+                monthlyUi.discountBadgeTv.text = "$pct% OFF"
+                monthlyUi.discountBadgeTv.visibility = View.VISIBLE
+                monthlyUi.savingsTv.text = "Save ${formatInr(save)}"
+                monthlyUi.savingsTv.visibility = View.VISIBLE
+                monthlyUi.strip.visibility = View.VISIBLE
+            } else {
+                monthlyUi.origPriceTv.visibility = View.GONE
+                monthlyUi.discountBadgeTv.visibility = View.GONE
+                monthlyUi.savingsTv.visibility = View.GONE
+                monthlyUi.strip.visibility = View.GONE
+            }
+
+            // Yearly
+            val baseY = if (offerOn && cfg.baseYearlyAmountInr > yInr && yInr > 0) cfg.baseYearlyAmountInr else 0
+            yMeta = if (baseY > 0) {
+                val save = baseY - yInr
+                val pct = Math.round((save * 100.0) / baseY).toInt().coerceIn(1, 99)
+                val perMo = Math.round(yInr / 12.0).toInt().coerceAtLeast(1)
+                YearlyMeta(formatInr(baseY), "Save ${formatInr(save)}", "$pct% OFF", "≈ ${formatInr(perMo)}/mo")
+            } else {
+                computeYearlyMeta(cfg)
+            }
+            yearlyUi.priceTv.text = dispPrice(cfg.yearlyPriceAmount)
+            yearlyUi.subtitleTv.text = "365-day Pro pass • ${yMeta.perMonthLabel}"
+            yearlyUi.origPriceTv.text = yMeta.origLabel
+            yearlyUi.origPriceTv.visibility = View.VISIBLE
+            yearlyUi.discountBadgeTv.text = yMeta.badgeLabel
+            yearlyUi.discountBadgeTv.visibility = View.VISIBLE
+            yearlyUi.savingsTv.text = yMeta.savingsLabel
+            yearlyUi.savingsTv.visibility = View.VISIBLE
+            yearlyUi.strip.visibility = View.VISIBLE
+
+            // Lifetime
+            lifetimeUi.priceTv.text = dispPrice(cfg.lifetimePriceAmount)
+            if (offerOn && cfg.baseLifetimeAmountInr > lInr && lInr > 0) {
+                val save = cfg.baseLifetimeAmountInr - lInr
+                val pct = Math.round((save * 100.0) / cfg.baseLifetimeAmountInr).toInt().coerceIn(1, 99)
+                lifetimeUi.origPriceTv.text = formatInr(cfg.baseLifetimeAmountInr)
+                lifetimeUi.origPriceTv.visibility = View.VISIBLE
+                lifetimeUi.discountBadgeTv.text = "$pct% OFF"
+                lifetimeUi.discountBadgeTv.visibility = View.VISIBLE
+                lifetimeUi.savingsTv.text = "Save ${formatInr(save)}"
+                lifetimeUi.savingsTv.visibility = View.VISIBLE
+            } else {
+                lifetimeUi.origPriceTv.visibility = View.GONE
+                lifetimeUi.discountBadgeTv.visibility = View.GONE
+                lifetimeUi.savingsTv.visibility = View.GONE
+            }
+            paintSelection()
+        }
+
+        applyRemoteOfferUi(planCfg)
+
         ProManager.fetchRemoteConfigAsync(activity) { fresh ->
             if (!activity.isFinishing && !activity.isDestroyed) {
-                planCfg = fresh
-                yMeta = computeYearlyMeta(fresh)
-                monthlyUi.priceTv.text = dispPrice(fresh.monthlyPriceAmount)
-                yearlyUi.priceTv.text = dispPrice(fresh.yearlyPriceAmount)
-                yearlyUi.subtitleTv.text = "365-day Pro pass • ${yMeta.perMonthLabel}"
-                yearlyUi.origPriceTv?.text = yMeta.origLabel
-                yearlyUi.discountBadgeTv?.text = yMeta.badgeLabel
-                yearlyUi.savingsTv?.text = yMeta.savingsLabel
-                lifetimeUi.priceTv.text = dispPrice(fresh.lifetimePriceAmount)
-                paintSelection()
+                applyRemoteOfferUi(fresh)
             }
         }
 
