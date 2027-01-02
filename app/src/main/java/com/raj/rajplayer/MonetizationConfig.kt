@@ -46,7 +46,7 @@ object MonetizationConfig {
     const val FREE_FIRST_LAUNCHES = 1                   // 1st install open = 0 ads; 2nd open onwards = ads ON
     const val APP_OPEN_COOLDOWN_MS = 180_000L           // 3 min cooldown between App Open ads
     const val MIDROLL_WATCH_INTERVAL_MS = 7L * 60_000L  // 7 min watch-time break (change to 5L or 10L anytime)
-    const val LONG_VIDEO_DURATION_MS = 10L * 60_000L    // 10+ min = long video / movie
+    const val LONG_VIDEO_DURATION_MS = 5L * 60_000L    // 10+ min = long video / movie
     const val LONG_VIDEO_MIN_WATCH_MS = 60_000L         // Watched >= 1 min -> immediate exit ad
     const val LONG_VIDEO_EXIT_COOLDOWN_MS = 45_000L     // Min 45s gap after mid-roll before exit ad
     const val INTERSTITIAL_MIN_EXITS = 2                // Short videos: show every 2 exits

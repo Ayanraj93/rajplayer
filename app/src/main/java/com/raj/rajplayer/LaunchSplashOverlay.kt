@@ -27,16 +27,36 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 object LaunchSplashOverlay {
-    private const val VIEW_TAG = "lp_cold_launch_splash_v2"
+    private const val VIEW_TAG = "lp_cold_launch_splash_v3"
 
     // Cold start par hi dikhega (app fresh open / swipe-kill ke baad).
     @Volatile
     private var shownInProcess = false
+    @Volatile
+    var isShowing: Boolean = false
+        private set
+    private var afterDismissAction: (() -> Unit)? = null
+
+    fun runAfterDismiss(action: () -> Unit) {
+        if (!isShowing) {
+            action()
+        } else {
+            afterDismissAction = action
+        }
+    }
+
+    private fun notifySplashFinished() {
+        isShowing = false
+        val cb = afterDismissAction
+        afterDismissAction = null
+        cb?.invoke()
+    }
 
     fun showIfColdStart(activity: Activity) {
         if (shownInProcess || activity.isFinishing || activity.isDestroyed) return
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         shownInProcess = true
+        isShowing = true
 
         content.findViewWithTag<View>(VIEW_TAG)?.let { content.removeView(it) }
         val overlay = SplashCanvasView(activity).apply {
@@ -62,40 +82,62 @@ object LaunchSplashOverlay {
             val radius: Float,
             val speed: Float,
             val phase: Float,
-            val color: Int
+            val color: Int,
+            val isDiamond: Boolean
         )
 
         private val d = ctx.resources.displayMetrics.density
-        private val bgDeep = Color.parseColor("#040713")
+        private val bgDeep = Color.parseColor("#030612")
+        private val isProUser: Boolean = try {
+            ProManager.isPaidPro(ctx)
+        } catch (_: Throwable) {
+            false
+        }
 
         private val waveColors = intArrayOf(
-            0xFF00C2FF.toInt(),
+            0xFF00E5FF.toInt(),
             0xFF2962FF.toInt(),
             0xFFD500F9.toInt(),
             0xFFFF1774.toInt(),
             0xFF00E5FF.toInt(),
             0xFF00E676.toInt(),
-            0xFF00C2FF.toInt()
+            0xFF00E5FF.toInt()
         )
         private val ringColors = intArrayOf(
             0xFF00E5FF.toInt(),
-            0xFF2979FF.toInt(),
+            0xFF3D5AFE.toInt(),
             0xFFD500F9.toInt(),
-            0xFFFF1744.toInt(),
-            0xFFFF9100.toInt(),
+            0xFFFF1774.toInt(),
+            0xFFFFAB00.toInt(),
             0xFF00E676.toInt(),
             0xFF00E5FF.toInt()
+        )
+        private val counterRingColors = intArrayOf(
+            Color.TRANSPARENT,
+            0xFF00E5FF.toInt(),
+            Color.TRANSPARENT,
+            0xFFFF1774.toInt(),
+            Color.TRANSPARENT,
+            0xFF7C4DFF.toInt(),
+            Color.TRANSPARENT
         )
         private val beamColors = intArrayOf(
             Color.TRANSPARENT,
             0xFF00E5FF.toInt(),
-            0xFF3D5AFE.toInt(),
+            0xFF536DFE.toInt(),
             0xFFFF1774.toInt(),
             0xFF00E676.toInt(),
             Color.TRANSPARENT
         )
+        private val progColors = intArrayOf(
+            0xFF00E5FF.toInt(),
+            0xFF536DFE.toInt(),
+            0xFFD500F9.toInt(),
+            0xFFFF1774.toInt(),
+            0xFF00E676.toInt()
+        )
 
-        private val sparks = ArrayList<Spark>(22)
+        private val sparks = ArrayList<Spark>(30)
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -115,18 +157,23 @@ object LaunchSplashOverlay {
         }
         private val logoBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
+        private val topPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.16f
+        }
         private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            letterSpacing = 0.02f
+            letterSpacing = 0.03f
         }
         private val titleGlowPaint = Paint(titlePaint)
         private val titleSweepPaint = Paint(titlePaint)
         private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFE6F3FF.toInt()
+            color = 0xFFE8F4FF.toInt()
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            letterSpacing = 0.14f
+            letterSpacing = 0.15f
         }
         private val badgeBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
@@ -141,29 +188,45 @@ object LaunchSplashOverlay {
             color = 0xFF0A0E1E.toInt()
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            letterSpacing = 0.06f
+            letterSpacing = 0.07f
+        }
+        private val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFB8D4F5.toInt()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.18f
         }
 
         private val wavePath = Path()
         private val clipPath = Path()
         private val speakerPath = Path()
+        private val diamondPath = Path()
         private val logoRect = RectF()
         private val ringRect = RectF()
+        private val outerRingRect = RectF()
         private val reflRect = RectF()
         private val badgeRect = RectF()
         private val pillRect = RectF()
         private val arcRect = RectF()
+        private val progTrackRect = RectF()
+        private val progFillRect = RectF()
 
         private val mat1 = Matrix()
         private val mat2 = Matrix()
 
         private var bgRadial: RadialGradient? = null
+        private var auroraCyan: RadialGradient? = null
+        private var auroraViolet: RadialGradient? = null
+        private var vignetteShader: RadialGradient? = null
         private var waveShader: LinearGradient? = null
         private var ringSweep: SweepGradient? = null
+        private var counterRingSweep: SweepGradient? = null
         private var badgeRgbSweep: SweepGradient? = null
         private var beamShader: LinearGradient? = null
+        private var progShader: LinearGradient? = null
         private var titleMetalShader: LinearGradient? = null
         private var titleSweepShader: LinearGradient? = null
+        private var iconSheenShader: LinearGradient? = null
         private var goldShader: LinearGradient? = null
         private var auraShader: RadialGradient? = null
         private var reflGlowShader: RadialGradient? = null
@@ -179,27 +242,29 @@ object LaunchSplashOverlay {
             isClickable = true
             isFocusable = true
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            val rnd = java.util.Random(2026)
+            val rnd = java.util.Random(2027)
             val palette = intArrayOf(
                 0xFF00E5FF.toInt(),
                 0xFFFF1774.toInt(),
                 0xFFD500F9.toInt(),
                 0xFF00E676.toInt(),
-                0xFF40C4FF.toInt()
+                0xFF40C4FF.toInt(),
+                0xFFFFD740.toInt()
             )
-            for (i in 0 until 22) {
+            for (i in 0 until 30) {
                 sparks.add(
                     Spark(
                         xFrac = rnd.nextFloat(),
                         yFrac = rnd.nextFloat(),
-                        radius = (1.1f + rnd.nextFloat() * 1.8f) * d,
-                        speed = 0.4f + rnd.nextFloat() * 1.2f,
+                        radius = (1.1f + rnd.nextFloat() * 1.9f) * d,
+                        speed = 0.35f + rnd.nextFloat() * 1.15f,
                         phase = rnd.nextFloat() * 6.283f,
-                        color = palette[i % palette.size]
+                        color = palette[i % palette.size],
+                        isDiamond = (i % 3 == 0)
                     )
                 )
             }
-            logoBitmap = loadLogoBitmap(ctx, (148f * d).toInt().coerceIn(192, 512))
+            logoBitmap = loadLogoBitmap(ctx, (164f * d).toInt().coerceIn(224, 512))
         }
 
         private fun loadLogoBitmap(ctx: Context, sizePx: Int): Bitmap? {
@@ -223,12 +288,30 @@ object LaunchSplashOverlay {
             val wf = w.toFloat()
             val hf = h.toFloat()
             val cx = wf * 0.5f
-            val cy = hf * 0.46f
+            val cy = hf * 0.44f
 
             bgRadial = RadialGradient(
-                cx, cy, maxOf(wf, hf) * 0.72f,
-                intArrayOf(0xFF0F1A3B.toInt(), 0xFF070C1E.toInt(), bgDeep),
+                cx, cy, maxOf(wf, hf) * 0.78f,
+                intArrayOf(0xFF101E46.toInt(), 0xFF070C1F.toInt(), bgDeep),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            auroraCyan = RadialGradient(
+                0f, 0f, 1f,
+                intArrayOf(0x4000E5FF.toInt(), 0x182962FF.toInt(), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            auroraViolet = RadialGradient(
+                0f, 0f, 1f,
+                intArrayOf(0x3CD500F9.toInt(), 0x1AFF1774.toInt(), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.50f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            vignetteShader = RadialGradient(
+                cx, hf * 0.5f, maxOf(wf, hf) * 0.68f,
+                intArrayOf(Color.TRANSPARENT, 0x2602040D.toInt(), 0x9902040B.toInt()),
+                floatArrayOf(0.45f, 0.78f, 1f),
                 Shader.TileMode.CLAMP
             )
             waveShader = LinearGradient(
@@ -237,58 +320,70 @@ object LaunchSplashOverlay {
                 Shader.TileMode.MIRROR
             )
             ringSweep = SweepGradient(0f, 0f, ringColors, null)
+            counterRingSweep = SweepGradient(0f, 0f, counterRingColors, null)
             badgeRgbSweep = SweepGradient(0f, 0f, ringColors, null)
             beamShader = LinearGradient(
                 -0.5f, 0f, 0.5f, 0f,
                 beamColors,
-                floatArrayOf(0f, 0.22f, 0.42f, 0.64f, 0.84f, 1f),
+                floatArrayOf(0f, 0.20f, 0.42f, 0.64f, 0.84f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            progShader = LinearGradient(
+                0f, 0f, 1f, 0f,
+                progColors, null,
                 Shader.TileMode.CLAMP
             )
             titleMetalShader = LinearGradient(
-                0f, -1f, 0f, 0.2f,
-                intArrayOf(0xFFFFFFFF.toInt(), 0xFFE8F1FF.toInt(), 0xFFAABDE0.toInt()),
-                floatArrayOf(0f, 0.55f, 1f),
+                0f, -1f, 0f, 0.22f,
+                intArrayOf(0xFFFFFFFF.toInt(), 0xFFEAF3FF.toInt(), 0xFFA2BAE3.toInt()),
+                floatArrayOf(0f, 0.54f, 1f),
                 Shader.TileMode.CLAMP
             )
             titleSweepShader = LinearGradient(
-                -90f * d, -20f * d, 90f * d, 24f * d,
+                -95f * d, -22f * d, 95f * d, 26f * d,
                 intArrayOf(
                     Color.TRANSPARENT,
                     0x55B8F6FF.toInt(),
                     0xFFFFFFFF.toInt(),
-                    0x55B8F6FF.toInt(),
+                    0x55FFD54F.toInt(),
                     Color.TRANSPARENT
                 ),
+                floatArrayOf(0f, 0.28f, 0.50f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            iconSheenShader = LinearGradient(
+                -40f * d, -40f * d, 40f * d, 40f * d,
+                intArrayOf(Color.TRANSPARENT, 0x35FFFFFF.toInt(), 0x85FFFFFF.toInt(), 0x35FFFFFF.toInt(), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.30f, 0.50f, 0.70f, 1f),
                 Shader.TileMode.CLAMP
             )
             goldShader = LinearGradient(
                 0f, 0f, 0f, 1f,
-                intArrayOf(0xFFFFF3A1.toInt(), 0xFFFFC400.toInt(), 0xFFFF8F00.toInt()),
+                intArrayOf(0xFFFFF5B0.toInt(), 0xFFFFC400.toInt(), 0xFFFF8F00.toInt()),
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
             auraShader = RadialGradient(
                 0f, 0f, 1f,
-                intArrayOf(0x7000E5FF.toInt(), 0x45D500F9.toInt(), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.50f, 1f),
+                intArrayOf(0x7800E5FF.toInt(), 0x4BD500F9.toInt(), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.48f, 1f),
                 Shader.TileMode.CLAMP
             )
             reflGlowShader = RadialGradient(
                 0f, 0f, 1f,
-                intArrayOf(0x88FF1766.toInt(), 0x5500E5FF.toInt(), Color.TRANSPARENT),
+                intArrayOf(0x8CFF1766.toInt(), 0x5800E5FF.toInt(), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
             reflMaskShader = LinearGradient(
                 0f, 0f, 0f, 1f,
-                intArrayOf(0x40050918.toInt(), 0xE6050816.toInt(), bgDeep),
-                floatArrayOf(0f, 0.60f, 1f),
+                intArrayOf(0x38050918.toInt(), 0xE6040714.toInt(), bgDeep),
+                floatArrayOf(0f, 0.58f, 1f),
                 Shader.TileMode.CLAMP
             )
             glassTopShader = LinearGradient(
                 0f, 0f, 0f, 1f,
-                intArrayOf(0x44FFFFFF.toInt(), 0x10FFFFFF.toInt(), Color.TRANSPARENT),
+                intArrayOf(0x4AFFFFFF.toInt(), 0x12FFFFFF.toInt(), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.45f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -297,7 +392,7 @@ object LaunchSplashOverlay {
         fun startAnimation() {
             animator?.cancel()
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 5500L
+                duration = 5200L
                 interpolator = LinearInterpolator()
                 addUpdateListener { va ->
                     progress = va.animatedValue as Float
@@ -322,6 +417,7 @@ object LaunchSplashOverlay {
             animator?.cancel()
             animator = null
             (parent as? ViewGroup)?.removeView(this)
+            notifySplashFinished()
         }
 
         override fun onDetachedFromWindow() {
@@ -329,6 +425,7 @@ object LaunchSplashOverlay {
             animator = null
             logoBitmap?.let { if (!it.isRecycled) it.recycle() }
             logoBitmap = null
+            notifySplashFinished()
             super.onDetachedFromWindow()
         }
 
@@ -338,7 +435,7 @@ object LaunchSplashOverlay {
         private fun easeOutCubic(x: Float): Float = 1f - (1f - x).pow(3)
 
         private fun easeOutBack(x: Float): Float {
-            val c1 = 1.65f
+            val c1 = 1.62f
             val c3 = c1 + 1f
             return 1f + c3 * (x - 1f).pow(3) + c1 * (x - 1f).pow(2)
         }
@@ -349,6 +446,23 @@ object LaunchSplashOverlay {
         private fun centeredTextY(cy: Float, p: Paint): Float {
             val fm = p.fontMetrics
             return cy - (fm.ascent + fm.descent) * 0.5f
+        }
+
+        private fun drawDiamondStar(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Float) {
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(color, (85 * alpha).toInt())
+            canvas.drawCircle(cx, cy, r * 1.6f, fillPaint)
+
+            diamondPath.reset()
+            diamondPath.moveTo(cx, cy - r * 1.85f)
+            diamondPath.quadTo(cx, cy, cx + r * 1.85f, cy)
+            diamondPath.quadTo(cx, cy, cx, cy + r * 1.85f)
+            diamondPath.quadTo(cx, cy, cx - r * 1.85f, cy)
+            diamondPath.quadTo(cx, cy, cx, cy - r * 1.85f)
+            diamondPath.close()
+
+            fillPaint.color = withAlpha(Color.WHITE, (225 * alpha).toInt())
+            canvas.drawPath(diamondPath, fillPaint)
         }
 
         private fun drawNeonWave(
@@ -363,7 +477,7 @@ object LaunchSplashOverlay {
             shaderShift: Float
         ) {
             val ws = waveShader ?: return
-            val steps = 18
+            val steps = 20
             val startX = -w * 0.06f
             val spanX = w * 1.12f
             wavePath.reset()
@@ -391,49 +505,75 @@ object LaunchSplashOverlay {
             ws.setLocalMatrix(mat1)
             wavePaint.shader = ws
 
-            // Outer atmospheric glow
-            wavePaint.strokeWidth = 24f * scale
-            wavePaint.alpha = (30 * alpha).toInt()
+            wavePaint.strokeWidth = 26f * scale
+            wavePaint.alpha = (28 * alpha).toInt()
             canvas.drawPath(wavePath, wavePaint)
 
-            // Mid neon ribbon bloom
             wavePaint.strokeWidth = 9.5f * scale
-            wavePaint.alpha = (88 * alpha).toInt()
+            wavePaint.alpha = (84 * alpha).toInt()
             canvas.drawPath(wavePath, wavePaint)
 
-            // Crisp neon body
-            wavePaint.strokeWidth = 3.0f * scale
-            wavePaint.alpha = (225 * alpha).toInt()
+            wavePaint.strokeWidth = 2.8f * scale
+            wavePaint.alpha = (220 * alpha).toInt()
             canvas.drawPath(wavePath, wavePaint)
 
-            // Hot white core filament
-            waveCorePaint.strokeWidth = 1.15f * scale
-            waveCorePaint.alpha = (155 * alpha).toInt()
+            waveCorePaint.strokeWidth = 1.1f * scale
+            waveCorePaint.alpha = (150 * alpha).toInt()
             canvas.drawPath(wavePath, waveCorePaint)
+        }
+
+        private fun drawTopCapsule(canvas: Canvas, cx: Float, cy: Float, s: Float, t: Float, masterAlpha: Float) {
+            val pt = seg(t, 0.06f, 0.18f)
+            if (pt <= 0.005f) return
+            val e = easeOutCubic(pt)
+            val a = (e * masterAlpha).coerceIn(0f, 1f)
+            val y = cy - (1f - e) * 10f * s
+            val label = if (isProUser) "\u2605  VIP PRO EDITION" else "\u2726  MEDIA3 CINEMA ENGINE"
+            topPillPaint.textSize = 9.6f * s
+            val tw = topPillPaint.measureText(label)
+            val pw = tw + 26f * s
+            val ph = 22f * s
+            pillRect.set(cx - pw * 0.5f, y - ph * 0.5f, cx + pw * 0.5f, y + ph * 0.5f)
+            val rad = ph * 0.5f
+
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(if (isProUser) 0xFF241B08.toInt() else 0xFF0C152E.toInt(), (205 * a).toInt())
+            canvas.drawRoundRect(pillRect, rad, rad, fillPaint)
+
+            strokePaint.shader = null
+            strokePaint.strokeWidth = 1.15f * s
+            strokePaint.color = withAlpha(if (isProUser) 0xFFFFC400.toInt() else 0xFF38BDF8.toInt(), (180 * a).toInt())
+            canvas.drawRoundRect(pillRect, rad, rad, strokePaint)
+
+            topPillPaint.color = withAlpha(if (isProUser) 0xFFFFE57F.toInt() else 0xFFBAE6FD.toInt(), (245 * a).toInt())
+            canvas.drawText(label, cx, centeredTextY(y, topPillPaint), topPillPaint)
         }
 
         private fun drawLogoSection(
             canvas: Canvas,
             cx: Float,
-            cy: Float,
+            baseCy: Float,
             baseHalf: Float,
             s: Float,
             t: Float,
             exitT: Float,
             masterAlpha: Float
         ) {
-            val popT = seg(t, 0.03f, 0.15f)
+            val popT = seg(t, 0.02f, 0.14f)
             if (popT <= 0.005f) return
 
-            val popScale = easeOutBack(popT) * (1f + 0.04f * easeOutCubic(exitT))
-            val logoAlpha = (easeOutCubic(seg(t, 0.03f, 0.10f)) * masterAlpha).coerceIn(0f, 1f)
+            val floatY = sin(t * 10.5f) * 3.8f * s
+            val cy = baseCy + floatY
+            val breathe = 1f + 0.015f * sin(t * 14f)
+            val popScale = easeOutBack(popT) * breathe * (1f + 0.05f * easeOutCubic(exitT))
+            val logoAlpha = (easeOutCubic(seg(t, 0.02f, 0.09f)) * masterAlpha).coerceIn(0f, 1f)
             val half = baseHalf * popScale
             val corner = half * 0.44f
             logoRect.set(cx - half, cy - half, cx + half, cy + half)
 
             // Ambient RGB aura behind card
             auraShader?.let { aura ->
-                val auraR = half * 2.15f
+                val auraR = half * 2.35f
                 mat1.setScale(auraR, auraR)
                 mat1.postTranslate(cx, cy)
                 aura.setLocalMatrix(mat1)
@@ -443,21 +583,40 @@ object LaunchSplashOverlay {
                 fillPaint.shader = null
             }
 
-            // Glossy dark floor reflection right beneath neon card
-            val reflGap = 4f * s
-            val reflH = half * 0.62f
+            // Outer counter-rotating subtle orbital halo + 2 glowing comets
+            counterRingSweep?.let { cs ->
+                val orbitR = half * 1.46f
+                outerRingRect.set(cx - orbitR, cy - orbitR, cx + orbitR, cy + orbitR)
+                mat1.setRotate(-t * 420f)
+                mat1.postTranslate(cx, cy)
+                cs.setLocalMatrix(mat1)
+                strokePaint.shader = cs
+                strokePaint.strokeWidth = 2.0f * s
+                strokePaint.alpha = (155 * logoAlpha).toInt()
+                canvas.drawOval(outerRingRect, strokePaint)
+                strokePaint.shader = null
+
+                val ang1 = (-t * 420f) * (PI.toFloat() / 180f)
+                val ang2 = ang1 + PI.toFloat()
+                drawDiamondStar(canvas, cx + cos(ang1) * orbitR, cy + sin(ang1) * orbitR, 2.2f * s, 0xFF00E5FF.toInt(), logoAlpha * 0.9f)
+                drawDiamondStar(canvas, cx + cos(ang2) * orbitR, cy + sin(ang2) * orbitR, 2.0f * s, 0xFFFF1774.toInt(), logoAlpha * 0.9f)
+            }
+
+            // Glossy obsidian floor reflection beneath neon card
+            val reflGap = 6f * s
+            val reflH = half * 0.56f
             reflRect.set(logoRect.left, logoRect.bottom + reflGap, logoRect.right, logoRect.bottom + reflGap + reflH)
             reflGlowShader?.let { rg ->
-                mat1.setScale(half * 1.18f, reflH * 0.9f)
-                mat1.postTranslate(cx, reflRect.top + reflH * 0.38f)
+                mat1.setScale(half * 1.25f, reflH * 0.9f)
+                mat1.postTranslate(cx, reflRect.top + reflH * 0.36f)
                 rg.setLocalMatrix(mat1)
                 fillPaint.shader = rg
-                fillPaint.alpha = (165 * logoAlpha).toInt()
+                fillPaint.alpha = (155 * logoAlpha).toInt()
                 canvas.drawOval(
-                    cx - half * 1.18f,
-                    reflRect.top - reflH * 0.15f,
-                    cx + half * 1.18f,
-                    reflRect.bottom + reflH * 0.15f,
+                    cx - half * 1.25f,
+                    reflRect.top - reflH * 0.16f,
+                    cx + half * 1.25f,
+                    reflRect.bottom + reflH * 0.16f,
                     fillPaint
                 )
                 fillPaint.shader = null
@@ -466,8 +625,8 @@ object LaunchSplashOverlay {
                 val saveRefl = canvas.save()
                 canvas.clipRect(reflRect)
                 canvas.translate(0f, logoRect.bottom + reflRect.top)
-                canvas.scale(1f, -0.45f, cx, 0f)
-                logoBitmapPaint.alpha = (75 * logoAlpha).toInt()
+                canvas.scale(1f, -0.44f, cx, 0f)
+                logoBitmapPaint.alpha = (68 * logoAlpha).toInt()
                 canvas.drawBitmap(bmp, null, logoRect, logoBitmapPaint)
                 canvas.restoreToCount(saveRefl)
 
@@ -488,6 +647,7 @@ object LaunchSplashOverlay {
             clipPath.addRoundRect(logoRect, corner, corner, Path.Direction.CW)
             canvas.clipPath(clipPath)
 
+            fillPaint.shader = null
             fillPaint.color = withAlpha(0xFF0A1024.toInt(), (255 * logoAlpha).toInt())
             canvas.drawRect(logoRect, fillPaint)
 
@@ -496,21 +656,39 @@ object LaunchSplashOverlay {
                 canvas.drawBitmap(bmp, null, logoRect, logoBitmapPaint)
             }
 
-            // Subtle glossy top highlight
+            // Glossy top glass bevel
             glassTopShader?.let { gt ->
                 mat1.setScale(1f, logoRect.height() * 0.55f)
                 mat1.postTranslate(0f, logoRect.top)
                 gt.setLocalMatrix(mat1)
                 fillPaint.shader = gt
-                fillPaint.alpha = (210 * logoAlpha).toInt()
+                fillPaint.alpha = (195 * logoAlpha).toInt()
                 canvas.drawRect(logoRect.left, logoRect.top, logoRect.right, logoRect.top + logoRect.height() * 0.55f, fillPaint)
                 fillPaint.shader = null
             }
+
+            // Animated diagonal glass sheen sweeping across the icon
+            val sheenT = seg(t, 0.16f, 0.38f).let { s1 ->
+                val s2 = seg(t, 0.54f, 0.76f)
+                if (s2 > 0.005f) s2 else s1
+            }
+            if (sheenT > 0.005f && sheenT < 0.995f) {
+                iconSheenShader?.let { ish ->
+                    val span = half * 4.2f
+                    val off = -span * 0.5f + span * easeOutCubic(sheenT)
+                    mat2.setTranslate(cx + off, cy + off * 0.45f)
+                    ish.setLocalMatrix(mat2)
+                    fillPaint.shader = ish
+                    fillPaint.alpha = (220 * logoAlpha).toInt()
+                    canvas.drawRect(logoRect, fillPaint)
+                    fillPaint.shader = null
+                }
+            }
             canvas.restoreToCount(saveLogo)
 
-            // Rotating multi-pass RGB neon rounded frame
+            // Primary rotating multi-pass RGB neon rounded frame
             ringSweep?.let { sweep ->
-                val pad = 4.5f * s * popScale
+                val pad = 4.6f * s * popScale
                 ringRect.set(
                     logoRect.left - pad,
                     logoRect.top - pad,
@@ -518,26 +696,25 @@ object LaunchSplashOverlay {
                     logoRect.bottom + pad
                 )
                 val ringCorner = corner + pad * 0.85f
-                mat1.setRotate(t * 1050f)
+                mat1.setRotate(t * 1080f)
                 mat1.postTranslate(cx, cy)
                 sweep.setLocalMatrix(mat1)
                 strokePaint.shader = sweep
 
-                strokePaint.strokeWidth = 14f * s
-                strokePaint.alpha = (60 * logoAlpha).toInt()
+                strokePaint.strokeWidth = 15f * s
+                strokePaint.alpha = (62 * logoAlpha).toInt()
                 canvas.drawRoundRect(ringRect, ringCorner, ringCorner, strokePaint)
 
                 strokePaint.strokeWidth = 6.2f * s
-                strokePaint.alpha = (145 * logoAlpha).toInt()
+                strokePaint.alpha = (150 * logoAlpha).toInt()
                 canvas.drawRoundRect(ringRect, ringCorner, ringCorner, strokePaint)
 
-                strokePaint.strokeWidth = 2.5f * s
+                strokePaint.strokeWidth = 2.6f * s
                 strokePaint.alpha = (255 * logoAlpha).toInt()
                 canvas.drawRoundRect(ringRect, ringCorner, ringCorner, strokePaint)
 
-                // Hot white inner rim
                 strokePaint.shader = null
-                strokePaint.color = withAlpha(Color.WHITE, (175 * logoAlpha).toInt())
+                strokePaint.color = withAlpha(Color.WHITE, (185 * logoAlpha).toInt())
                 strokePaint.strokeWidth = 1.0f * s
                 canvas.drawRoundRect(ringRect, ringCorner, ringCorner, strokePaint)
             }
@@ -556,35 +733,32 @@ object LaunchSplashOverlay {
             val rad = 14f * s
             badgeRect.set(cx - cardW * 0.5f, cy - cardH * 0.5f, cx + cardW * 0.5f, cy + cardH * 0.5f)
 
-            // Dark glass fill
             fillPaint.shader = null
-            fillPaint.color = withAlpha(0xFF0A1128.toInt(), (218 * alpha).toInt())
+            fillPaint.color = withAlpha(0xFF0A122C.toInt(), (224 * alpha).toInt())
             canvas.drawRoundRect(badgeRect, rad, rad, fillPaint)
 
-            // Top specular sheen
             glassTopShader?.let { gt ->
                 val saveB = canvas.save()
                 clipPath.reset()
                 clipPath.addRoundRect(badgeRect, rad, rad, Path.Direction.CW)
                 canvas.clipPath(clipPath)
-                mat1.setScale(1f, cardH * 0.5f)
+                mat1.setScale(1f, cardH * 0.52f)
                 mat1.postTranslate(0f, badgeRect.top)
                 gt.setLocalMatrix(mat1)
                 fillPaint.shader = gt
-                fillPaint.alpha = (120 * alpha).toInt()
-                canvas.drawRect(badgeRect.left, badgeRect.top, badgeRect.right, badgeRect.top + cardH * 0.5f, fillPaint)
+                fillPaint.alpha = (128 * alpha).toInt()
+                canvas.drawRect(badgeRect.left, badgeRect.top, badgeRect.right, badgeRect.top + cardH * 0.52f, fillPaint)
                 fillPaint.shader = null
                 canvas.restoreToCount(saveB)
             }
 
-            // Soft outer neon rim + crisp border
             strokePaint.shader = null
-            strokePaint.strokeWidth = 3.2f * s
-            strokePaint.color = withAlpha(borderTint, (42 * alpha).toInt())
+            strokePaint.strokeWidth = 3.4f * s
+            strokePaint.color = withAlpha(borderTint, (46 * alpha).toInt())
             canvas.drawRoundRect(badgeRect, rad, rad, strokePaint)
 
-            strokePaint.strokeWidth = 1.15f * s
-            strokePaint.color = withAlpha(borderTint, (165 * alpha).toInt())
+            strokePaint.strokeWidth = 1.2f * s
+            strokePaint.color = withAlpha(borderTint, (185 * alpha).toInt())
             canvas.drawRoundRect(badgeRect, rad, rad, strokePaint)
         }
 
@@ -601,8 +775,8 @@ object LaunchSplashOverlay {
         ) {
             val step = cardW + gap
             val centers = floatArrayOf(centerX - step, centerX, centerX + step)
-            val starts = floatArrayOf(0.20f, 0.23f, 0.26f)
-            val tints = intArrayOf(0xFF7CA6FF.toInt(), 0xFF66E0FF.toInt(), 0xFFC07CFF.toInt())
+            val starts = floatArrayOf(0.19f, 0.22f, 0.25f)
+            val tints = intArrayOf(0xFFFFC400.toInt(), 0xFF00E5FF.toInt(), 0xFFD500F9.toInt())
 
             for (i in 0..2) {
                 val bt = seg(t, starts[i], starts[i] + 0.09f)
@@ -619,19 +793,18 @@ object LaunchSplashOverlay {
 
                 when (i) {
                     0 -> {
-                        // Badge 1: Gold 4K HDR
                         goldShader?.let { gs ->
                             mat1.setScale(1f, 24f * s)
                             mat1.postTranslate(0f, by - 23f * s)
                             gs.setLocalMatrix(mat1)
                             badgeBigPaint.shader = gs
                         }
-                        badgeBigPaint.textSize = 23f * s
+                        badgeBigPaint.textSize = 22.5f * s
                         badgeBigPaint.alpha = (255 * alpha).toInt()
                         canvas.drawText("4K", bx, centeredTextY(by - 11f * s, badgeBigPaint), badgeBigPaint)
                         badgeBigPaint.shader = null
 
-                        val pw = 48f * s
+                        val pw = 52f * s
                         val ph = 16.5f * s
                         pillRect.set(bx - pw * 0.5f, by + 4f * s, bx + pw * 0.5f, by + 4f * s + ph)
                         goldShader?.let { gs ->
@@ -641,15 +814,14 @@ object LaunchSplashOverlay {
                             fillPaint.shader = gs
                         }
                         fillPaint.alpha = (255 * alpha).toInt()
-                        canvas.drawRoundRect(pillRect, 4.5f * s, 4.5f * s, fillPaint)
+                        canvas.drawRoundRect(pillRect, 5f * s, 5f * s, fillPaint)
                         fillPaint.shader = null
 
-                        hdrTextPaint.textSize = 11.5f * s
+                        hdrTextPaint.textSize = 11f * s
                         hdrTextPaint.alpha = (255 * alpha).toInt()
-                        canvas.drawText("HDR", bx, centeredTextY(pillRect.centerY(), hdrTextPaint), hdrTextPaint)
+                        canvas.drawText("HDR+", bx, centeredTextY(pillRect.centerY(), hdrTextPaint), hdrTextPaint)
                     }
                     1 -> {
-                        // Badge 2: 300% Audio with live pulsing sound waves
                         val iconCy = by - 10f * s
                         val iconCx = bx - 5f * s
                         speakerPath.reset()
@@ -664,8 +836,8 @@ object LaunchSplashOverlay {
                         fillPaint.color = withAlpha(0xFFFFFFFF.toInt(), (245 * alpha).toInt())
                         canvas.drawPath(speakerPath, fillPaint)
 
-                        val pulse1 = 0.55f + 0.45f * sin(t * 48f)
-                        val pulse2 = 0.55f + 0.45f * sin(t * 48f - 1.1f)
+                        val pulse1 = 0.50f + 0.50f * sin(t * 48f)
+                        val pulse2 = 0.50f + 0.50f * sin(t * 48f - 1.1f)
                         strokePaint.shader = null
                         strokePaint.strokeWidth = 2.0f * s
 
@@ -679,12 +851,11 @@ object LaunchSplashOverlay {
                         strokePaint.color = withAlpha(0xFFFFFFFF.toInt(), (215 * alpha * pulse2).toInt())
                         canvas.drawArc(arcRect, -46f, 92f, false, strokePaint)
 
-                        badgeSmallPaint.textSize = 10.8f * s
+                        badgeSmallPaint.textSize = 10.6f * s
                         badgeSmallPaint.alpha = (245 * alpha).toInt()
                         canvas.drawText("300% Audio", bx, centeredTextY(by + 15.5f * s, badgeSmallPaint), badgeSmallPaint)
                     }
                     2 -> {
-                        // Badge 3: RGB UI with live rotating rainbow ring
                         val rCx = bx
                         val rCy = by - 10.5f * s
                         val ringR = 11.2f * s
@@ -695,7 +866,7 @@ object LaunchSplashOverlay {
                             strokePaint.shader = rs
 
                             strokePaint.strokeWidth = 8.5f * s
-                            strokePaint.alpha = (72 * alpha).toInt()
+                            strokePaint.alpha = (75 * alpha).toInt()
                             canvas.drawCircle(rCx, rCy, ringR, strokePaint)
 
                             strokePaint.strokeWidth = 4.2f * s
@@ -703,13 +874,60 @@ object LaunchSplashOverlay {
                             canvas.drawCircle(rCx, rCy, ringR, strokePaint)
                             strokePaint.shader = null
                         }
-                        badgeSmallPaint.textSize = 11.2f * s
+                        badgeSmallPaint.textSize = 10.8f * s
                         badgeSmallPaint.alpha = (245 * alpha).toInt()
-                        canvas.drawText("RGB UI", bx, centeredTextY(by + 15.5f * s, badgeSmallPaint), badgeSmallPaint)
+                        canvas.drawText("RGB Neon", bx, centeredTextY(by + 15.5f * s, badgeSmallPaint), badgeSmallPaint)
                     }
                 }
                 canvas.restoreToCount(saveC)
             }
+        }
+
+        private fun drawProgressCapsule(canvas: Canvas, cx: Float, y: Float, barW: Float, s: Float, t: Float, masterAlpha: Float) {
+            val pt = seg(t, 0.14f, 0.24f)
+            if (pt <= 0.005f) return
+            val a = (easeOutCubic(pt) * masterAlpha).coerceIn(0f, 1f)
+            val fillFrac = easeOutCubic(seg(t, 0.04f, 0.88f))
+            val barH = 4.2f * s
+            val rad = barH * 0.5f
+            val left = cx - barW * 0.5f
+            val right = cx + barW * 0.5f
+
+            // Track
+            progTrackRect.set(left, y - rad, right, y + rad)
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(0xFF1A284A.toInt(), (190 * a).toInt())
+            canvas.drawRoundRect(progTrackRect, rad, rad, fillPaint)
+
+            // Active neon gradient fill
+            val curW = (barW * fillFrac).coerceAtLeast(barH)
+            progFillRect.set(left, y - rad, left + curW, y + rad)
+            progShader?.let { ps ->
+                mat1.setScale(barW.coerceAtLeast(1f), 1f)
+                mat1.postTranslate(left, y)
+                ps.setLocalMatrix(mat1)
+                fillPaint.shader = ps
+                fillPaint.alpha = (255 * a).toInt()
+                canvas.drawRoundRect(progFillRect, rad, rad, fillPaint)
+                fillPaint.shader = null
+            }
+
+            // Glowing comet tip
+            val tipX = left + curW
+            fillPaint.color = withAlpha(0xFF00E5FF.toInt(), (95 * a).toInt())
+            canvas.drawCircle(tipX, y, 6.2f * s, fillPaint)
+            fillPaint.color = withAlpha(Color.WHITE, (240 * a).toInt())
+            canvas.drawCircle(tipX, y, 2.2f * s, fillPaint)
+
+            // Phase caption
+            val phaseTxt = when {
+                t < 0.36f -> "INITIALIZING MEDIA3 ENGINE"
+                t < 0.72f -> "LOADING 4K HDR & AUDIO FX"
+                else -> "READY"
+            }
+            statusPaint.textSize = 8.8f * s
+            statusPaint.alpha = (185 * a).toInt()
+            canvas.drawText(phaseTxt, cx, y + 17f * s, statusPaint)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -727,47 +945,80 @@ object LaunchSplashOverlay {
             val cx = w * 0.5f
             val cy = h * 0.5f
 
-            // 1. Deep navy-black backdrop
+            val saveExit = canvas.save()
+            if (exitT > 0.005f) {
+                val exitScale = 1f + 0.06f * easeOutCubic(exitT)
+                canvas.scale(exitScale, exitScale, cx, cy)
+            }
+
+            // 1. Deep cinema backdrop
             bgPaint.shader = bgRadial
             bgPaint.alpha = (255 * masterAlpha).toInt()
             canvas.drawRect(0f, 0f, w, h, bgPaint)
             bgPaint.shader = null
 
+            // 1b. Slowly drifting dual aurora nebula clouds
+            val aR = maxOf(w, h) * 0.44f
+            auroraCyan?.let { ac ->
+                val ax = w * (0.20f + 0.08f * sin(t * 5.2f))
+                val ay = h * (0.24f + 0.06f * cos(t * 4.6f))
+                mat1.setScale(aR, aR)
+                mat1.postTranslate(ax, ay)
+                ac.setLocalMatrix(mat1)
+                fillPaint.shader = ac
+                fillPaint.alpha = (210 * masterAlpha).toInt()
+                canvas.drawCircle(ax, ay, aR, fillPaint)
+                fillPaint.shader = null
+            }
+            auroraViolet?.let { av ->
+                val vx = w * (0.82f + 0.07f * cos(t * 4.8f))
+                val vy = h * (0.72f + 0.06f * sin(t * 5.0f))
+                mat1.setScale(aR, aR)
+                mat1.postTranslate(vx, vy)
+                av.setLocalMatrix(mat1)
+                fillPaint.shader = av
+                fillPaint.alpha = (210 * masterAlpha).toInt()
+                canvas.drawCircle(vx, vy, aR, fillPaint)
+                fillPaint.shader = null
+            }
+
             // 2. Flowing top & bottom neon RGB energy waves
             val waveIn = easeOutCubic(seg(t, 0.00f, 0.11f)) * masterAlpha
             if (waveIn > 0.01f) {
-                val flow = t * 11.5f
-                val shift = t * w * 1.9f
-                val topY = h * (if (isLand) 0.16f else 0.135f)
-                val botY = h * (if (isLand) 0.86f else 0.885f)
-                val amp = (if (isLand) 28f else 24f) * s
+                val flow = t * 11.2f
+                val shift = t * w * 1.85f
+                val topY = h * (if (isLand) 0.14f else 0.115f)
+                val botY = h * (if (isLand) 0.88f else 0.905f)
+                val amp = (if (isLand) 24f else 21f) * s
 
-                // Secondary soft background waves
-                drawNeonWave(canvas, w, topY + 14f * s, amp * 0.85f, 1.15f, -flow * 0.7f + 1.4f, s * 0.9f, waveIn * 0.55f, -shift * 0.6f)
-                drawNeonWave(canvas, w, botY - 12f * s, amp * 0.85f, 1.25f, flow * 0.65f + 2.3f, s * 0.9f, waveIn * 0.55f, shift * 0.6f)
-
-                // Primary bright hero waves
-                drawNeonWave(canvas, w, topY, amp, 1.35f, flow, s, waveIn, shift)
-                drawNeonWave(canvas, w, botY, amp, 1.45f, -flow * 0.9f + 0.8f, s, waveIn, -shift * 0.85f)
+                drawNeonWave(canvas, w, topY + 12f * s, amp * 0.82f, 1.15f, -flow * 0.7f + 1.4f, s * 0.88f, waveIn * 0.50f, -shift * 0.6f)
+                drawNeonWave(canvas, w, botY - 10f * s, amp * 0.82f, 1.25f, flow * 0.65f + 2.3f, s * 0.88f, waveIn * 0.50f, shift * 0.6f)
+                drawNeonWave(canvas, w, topY, amp, 1.35f, flow, s, waveIn * 0.92f, shift)
+                drawNeonWave(canvas, w, botY, amp, 1.45f, -flow * 0.9f + 0.8f, s, waveIn * 0.92f, -shift * 0.85f)
             }
 
-            // 3. Subtle floating neon micro-sparks
-            val sparkAlpha = easeOutCubic(seg(t, 0.05f, 0.16f)) * masterAlpha
+            // 3. Floating diamond starfield & micro-bokeh sparks
+            val sparkAlpha = easeOutCubic(seg(t, 0.04f, 0.15f)) * masterAlpha
             if (sparkAlpha > 0.01f) {
-                fillPaint.shader = null
                 for (sp in sparks) {
-                    val px = sp.xFrac * w + sin(t * 9f * sp.speed + sp.phase) * 14f * s
-                    val py = sp.yFrac * h - t * 38f * s * sp.speed
-                    val twinkle = 0.45f + 0.55f * sin(t * 34f + sp.phase)
+                    val px = sp.xFrac * w + sin(t * 8.5f * sp.speed + sp.phase) * 14f * s
+                    val py = sp.yFrac * h - t * 34f * s * sp.speed
+                    val twinkle = 0.35f + 0.65f * sin(t * 32f + sp.phase)
                     val a = sparkAlpha * twinkle
-                    fillPaint.color = withAlpha(sp.color, (70 * a).toInt())
-                    canvas.drawCircle(px, py, sp.radius * 2.8f, fillPaint)
-                    fillPaint.color = withAlpha(Color.WHITE, (195 * a).toInt())
-                    canvas.drawCircle(px, py, sp.radius * 0.75f, fillPaint)
+                    if (sp.isDiamond) {
+                        drawDiamondStar(canvas, px, py, sp.radius * 1.15f, sp.color, a)
+                    } else {
+                        fillPaint.shader = null
+                        fillPaint.color = withAlpha(sp.color, (72 * a).toInt())
+                        canvas.drawCircle(px, py, sp.radius * 2.6f, fillPaint)
+                        fillPaint.color = withAlpha(Color.WHITE, (195 * a).toInt())
+                        canvas.drawCircle(px, py, sp.radius * 0.72f, fillPaint)
+                    }
                 }
             }
 
-            // 4. Layout anchors (Portrait vertical stack / Landscape widescreen banner)
+            // 4. Layout anchors
+            val pillCy: Float
             val logoCx: Float
             val logoCy: Float
             val logoHalf: Float
@@ -780,47 +1031,56 @@ object LaunchSplashOverlay {
             val cardW: Float
             val cardH: Float
             val cardGap: Float
+            val progY: Float
+            val progW: Float
 
             if (isLand) {
-                logoCx = cx - 178f * s
-                logoCy = cy - 4f * s
-                logoHalf = 68f * s
+                logoCx = cx - 182f * s
+                logoCy = cy - 6f * s
+                logoHalf = 66f * s
                 contentCx = cx + 92f * s
-                titleY = cy - 18f * s
+                pillCy = cy - 72f * s
+                titleY = cy - 16f * s
                 beamW = 340f * s
                 beamY = titleY + 18f * s
-                subY = beamY + 25f * s
+                subY = beamY + 24f * s
                 cardW = 98f * s
-                cardH = 62f * s
+                cardH = 60f * s
                 cardGap = 12f * s
                 badgeRowCy = subY + 46f * s
+                progY = h * 0.855f
+                progW = 240f * s
             } else {
                 logoCx = cx
-                logoCy = h * 0.34f
+                pillCy = h * 0.21f
+                logoCy = h * 0.345f
                 logoHalf = 58f * s
                 contentCx = cx
-                titleY = logoCy + 114f * s
+                titleY = logoCy + 118f * s
                 beamW = 286f * s
                 beamY = titleY + 18f * s
-                subY = beamY + 25f * s
+                subY = beamY + 24f * s
                 cardW = 96f * s
-                cardH = 62f * s
+                cardH = 60f * s
                 cardGap = 10f * s
-                badgeRowCy = subY + 50f * s
+                badgeRowCy = subY + 48f * s
+                progY = h * 0.825f
+                progW = 216f * s
             }
 
-            // 5. Logo + Rotating Neon Frame + Floor Reflection
+            // 5. Top status capsule + Hero Logo + Dual Halos + Reflection
+            drawTopCapsule(canvas, if (isLand) contentCx else cx, pillCy, s, t, masterAlpha)
             drawLogoSection(canvas, logoCx, logoCy, logoHalf, s, t, exitT, masterAlpha)
 
-            // 6. Metallic "Love Player" Title + Diagonal Shimmer Sweep
-            val titleT = seg(t, 0.10f, 0.21f)
+            // 6. Metallic "Love Player" Title + Liquid Chrome Sweep
+            val titleT = seg(t, 0.09f, 0.20f)
             if (titleT > 0.005f) {
                 val eTitle = easeOutCubic(titleT)
                 val titleAlpha = (eTitle * masterAlpha).coerceIn(0f, 1f)
                 val slideY = (1f - eTitle) * 18f * s
                 val ty = titleY + slideY
 
-                val targetSize = (if (isLand) 54f else 43f) * s
+                val targetSize = (if (isLand) 52f else 43f) * s
                 titlePaint.textSize = targetSize
                 val maxW = if (isLand) w * 0.54f else w * 0.86f
                 val measured = titlePaint.measureText("Love Player")
@@ -830,14 +1090,12 @@ object LaunchSplashOverlay {
                 titleGlowPaint.textSize = titlePaint.textSize
                 titleSweepPaint.textSize = titlePaint.textSize
 
-                // Soft cyan atmospheric text glow behind title
                 titleGlowPaint.shader = null
                 titleGlowPaint.style = Paint.Style.STROKE
-                titleGlowPaint.strokeWidth = 5f * s
-                titleGlowPaint.color = withAlpha(0xFF00E5FF.toInt(), (55 * titleAlpha).toInt())
+                titleGlowPaint.strokeWidth = 5.5f * s
+                titleGlowPaint.color = withAlpha(0xFF00E5FF.toInt(), (58 * titleAlpha).toInt())
                 canvas.drawText("Love Player", contentCx, ty, titleGlowPaint)
 
-                // Metallic silver-white vertical gradient fill
                 titleMetalShader?.let { ms ->
                     mat1.setScale(1f, titlePaint.textSize)
                     mat1.postTranslate(0f, ty)
@@ -848,9 +1106,8 @@ object LaunchSplashOverlay {
                 canvas.drawText("Love Player", contentCx, ty, titlePaint)
                 titlePaint.shader = null
 
-                // Animated diagonal light sweep across letters
-                val sweep1 = seg(t, 0.22f, 0.44f)
-                val sweep2 = seg(t, 0.56f, 0.78f)
+                val sweep1 = seg(t, 0.20f, 0.42f)
+                val sweep2 = seg(t, 0.55f, 0.77f)
                 val sweepT = if (sweep2 > 0.005f) sweep2 else sweep1
                 if (sweepT > 0.005f && sweepT < 0.995f) {
                     titleSweepShader?.let { sh ->
@@ -859,15 +1116,15 @@ object LaunchSplashOverlay {
                         mat2.setTranslate(sweepX, ty - titlePaint.textSize * 0.35f)
                         sh.setLocalMatrix(mat2)
                         titleSweepPaint.shader = sh
-                        titleSweepPaint.alpha = (235 * masterAlpha).toInt()
+                        titleSweepPaint.alpha = (240 * masterAlpha).toInt()
                         canvas.drawText("Love Player", contentCx, ty, titleSweepPaint)
                         titleSweepPaint.shader = null
                     }
                 }
             }
 
-            // 7. Expanding Glowing RGB Light Beam Divider
-            val beamT = seg(t, 0.14f, 0.25f)
+            // 7. Expanding Glowing RGB Light Beam Divider + Twin Counter Flares
+            val beamT = seg(t, 0.13f, 0.24f)
             if (beamT > 0.005f) {
                 val eBeam = easeOutCubic(beamT)
                 val halfW = (beamW * 0.5f) * eBeam
@@ -888,19 +1145,22 @@ object LaunchSplashOverlay {
                     strokePaint.shader = null
                 }
 
-                // Bright flare traveling along beam
-                val flareX = contentCx - halfW + (halfW * 2f) * ((t * 3.8f) % 1f)
+                val p1 = (t * 3.6f) % 1f
+                val flare1 = contentCx - halfW + (halfW * 2f) * p1
+                val flare2 = contentCx + halfW - (halfW * 2f) * p1
                 fillPaint.shader = null
-                fillPaint.color = withAlpha(Color.WHITE, (180 * beamAlpha).toInt())
-                canvas.drawOval(flareX - 18f * s, beamY - 2.2f * s, flareX + 18f * s, beamY + 2.2f * s, fillPaint)
+                fillPaint.color = withAlpha(Color.WHITE, (185 * beamAlpha).toInt())
+                canvas.drawOval(flare1 - 18f * s, beamY - 2.2f * s, flare1 + 18f * s, beamY + 2.2f * s, fillPaint)
+                fillPaint.color = withAlpha(0xFF00E5FF.toInt(), (140 * beamAlpha).toInt())
+                canvas.drawOval(flare2 - 14f * s, beamY - 2.0f * s, flare2 + 14f * s, beamY + 2.0f * s, fillPaint)
             }
 
-            // 8. Feature Subtitle: ULTRA HD 4K • 300% BOOST • OFFLINE AI
-            val subT = seg(t, 0.17f, 0.27f)
+            // 8. Feature Subtitle
+            val subT = seg(t, 0.16f, 0.26f)
             if (subT > 0.005f) {
                 val eSub = easeOutCubic(subT)
                 val subAlpha = (eSub * masterAlpha).coerceIn(0f, 1f)
-                val subText = "ULTRA HD 4K  \u2022  300% BOOST  \u2022  OFFLINE AI"
+                val subText = "ULTRA HD 4K  \u2022  AV1 HDR+  \u2022  OFFLINE AI"
                 val targetSub = (if (isLand) 12.2f else 10.6f) * s
                 subPaint.textSize = targetSub
                 val maxSubW = if (isLand) w * 0.56f else w * 0.90f
@@ -908,12 +1168,25 @@ object LaunchSplashOverlay {
                 if (subW > maxSubW && subW > 0f) {
                     subPaint.textSize = targetSub * (maxSubW / subW)
                 }
-                subPaint.alpha = (232 * subAlpha).toInt()
+                subPaint.alpha = (238 * subAlpha).toInt()
                 canvas.drawText(subText, contentCx, subY + (1f - eSub) * 10f * s, subPaint)
             }
 
-            // 9. Three Animated Feature Badges (4K HDR, 300% Audio, RGB UI)
+            // 9. Three Glass Feature Cards
             drawBadgesRow(canvas, contentCx, badgeRowCy, cardW, cardH, cardGap, s, t, masterAlpha)
+
+            // 10. Bottom Neon Progress Capsule
+            drawProgressCapsule(canvas, cx, progY, progW, s, t, masterAlpha)
+
+            // 11. Subtle cinematic vignette
+            vignetteShader?.let { vg ->
+                bgPaint.shader = vg
+                bgPaint.alpha = (255 * masterAlpha).toInt()
+                canvas.drawRect(0f, 0f, w, h, bgPaint)
+                bgPaint.shader = null
+            }
+
+            canvas.restoreToCount(saveExit)
         }
     }
 }

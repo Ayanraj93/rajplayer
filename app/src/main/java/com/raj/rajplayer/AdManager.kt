@@ -75,7 +75,13 @@ object AdManager {
     // Home Banner Dock state
     private var bannerViewRef = WeakReference<AdView?>(null)
     private var dockRef = WeakReference<LinearLayout?>(null)
+    private var containerRef = WeakReference<FrameLayout?>(null)
     private var bannerLoadedOnce = false
+    private var bannerLoadedSuccess = false
+    private var bannerRetryScheduled = false
+    private var lastBannerLoadAttemptMs = 0L
+    private var appOpenRetryCount = 0
+    private var interstitialRetryCount = 0
 
     // Player Watch-Time Mid-Roll & Pause Banner state
     private var lastTickElapsedMs = 0L
@@ -122,7 +128,7 @@ object AdManager {
                 firstSessionStartedMs = SystemClock.elapsedRealtime()
             } else if (!ProManager.isAdFree(app)) {
                 pendingColdAppOpen = true
-                coldOpenDeadlineMs = SystemClock.elapsedRealtime() + 4500L
+                coldOpenDeadlineMs = SystemClock.elapsedRealtime() + 10_000L
             }
         }
 
@@ -187,7 +193,13 @@ object AdManager {
                                 }
                             }
                             if (activity is MainActivity) {
-                                ui.post { refreshDock(activity) }
+                                ui.post {
+                                    if (dockRef.get() == null) {
+                                        containerRef.get()?.let { attachBanner(activity, it) }
+                                    } else {
+                                        refreshDock(activity)
+                                    }
+                                }
                             }
                         }
                     } else if (awayMs >= 10_000L && activity is MainActivity) {
@@ -242,6 +254,7 @@ object AdManager {
     }
 
     private fun attachBannerInternal(activity: Activity, container: FrameLayout) {
+        containerRef = WeakReference(container)
         val app = activity.applicationContext
         if (!mainSessionActive) init(app)
         if (!canShowAdsNow(activity)) {
@@ -324,10 +337,14 @@ object AdManager {
             adUnitId = MonetizationConfig.ADMOB_BANNER_ID
             adListener = object : AdListener() {
                 override fun onAdLoaded() {
+                    bannerLoadedSuccess = true
+                    bannerRetryScheduled = false
                     AdBlockGuard.reportAdLoaded()
                 }
                 override fun onAdFailedToLoad(error: LoadAdError) {
+                    bannerLoadedSuccess = false
                     AdBlockGuard.reportAdFailed(error.code)
+                    scheduleBannerRetry(activity)
                 }
             }
         }
@@ -341,8 +358,28 @@ object AdManager {
         refreshDock(activity)
     }
 
+    private fun scheduleBannerRetry(activity: Activity) {
+        if (bannerRetryScheduled || bannerLoadedSuccess) return
+        bannerRetryScheduled = true
+        val actRef = WeakReference(activity)
+        ui.postDelayed({
+            bannerRetryScheduled = false
+            val act = actRef.get() ?: return@postDelayed
+            if (act.isFinishing || act.isDestroyed || bannerLoadedSuccess || !canShowAdsNow(act)) return@postDelayed
+            val av = bannerViewRef.get() ?: return@postDelayed
+            lastBannerLoadAttemptMs = SystemClock.elapsedRealtime()
+            try { av.loadAd(AdRequest.Builder().build()) } catch (_: Throwable) {}
+        }, 45_000L)
+    }
+
     private fun refreshDock(activity: Activity) {
-        val dock = dockRef.get() ?: return
+        val dock = dockRef.get()
+        if (dock == null) {
+            if (canShowAdsNow(activity)) {
+                containerRef.get()?.let { attachBanner(activity, it) }
+            }
+            return
+        }
         if (!canShowAdsNow(activity)) {
             dock.visibility = View.GONE
             AdBlockGuard.dismissDialog()
@@ -351,8 +388,10 @@ object AdManager {
             dock.visibility = View.VISIBLE
             try {
                 bannerViewRef.get()?.resume()
-                if (!bannerLoadedOnce) {
+                val now = SystemClock.elapsedRealtime()
+                if (!bannerLoadedOnce || (!bannerLoadedSuccess && now - lastBannerLoadAttemptMs >= 30_000L)) {
                     bannerLoadedOnce = true
+                    lastBannerLoadAttemptMs = now
                     bannerViewRef.get()?.loadAd(AdRequest.Builder().build())
                 }
             } catch (_: Throwable) {}
@@ -382,6 +421,7 @@ object AdManager {
                 object : AppOpenAd.AppOpenAdLoadCallback() {
                     override fun onAdLoaded(ad: AppOpenAd) {
                         loadingAppOpen = false
+                        appOpenRetryCount = 0
                         appOpenAd = ad
                         appOpenLoadedMs = SystemClock.elapsedRealtime()
                         AdBlockGuard.reportAdLoaded()
@@ -389,7 +429,16 @@ object AdManager {
                             val act = currentActivityRef.get()
                             if (act is MainActivity && !act.isFinishing && !act.isDestroyed) {
                                 pendingColdAppOpen = false
-                                maybeShowAppOpen(act)
+                                if (LaunchSplashOverlay.isShowing) {
+                                    LaunchSplashOverlay.runAfterDismiss {
+                                        val cur = currentActivityRef.get()
+                                        if (cur is MainActivity && !cur.isFinishing && !cur.isDestroyed) {
+                                            ui.postDelayed({ maybeShowAppOpen(cur) }, 220L)
+                                        }
+                                    }
+                                } else {
+                                    maybeShowAppOpen(act)
+                                }
                             }
                         } else {
                             pendingColdAppOpen = false
@@ -400,6 +449,10 @@ object AdManager {
                         appOpenAd = null
                         pendingColdAppOpen = false
                         AdBlockGuard.reportAdFailed(error.code)
+                        if (appOpenRetryCount < 3 && canShowAdsNow(appCtx)) {
+                            appOpenRetryCount++
+                            ui.postDelayed({ preloadAppOpen(appCtx) }, 60_000L)
+                        }
                     }
                 }
             )
@@ -785,6 +838,7 @@ object AdManager {
                 object : InterstitialAdLoadCallback() {
                     override fun onAdLoaded(ad: InterstitialAd) {
                         loadingInterstitial = false
+                        interstitialRetryCount = 0
                         interstitialAd = ad
                         AdBlockGuard.reportAdLoaded()
                     }
@@ -792,6 +846,10 @@ object AdManager {
                         loadingInterstitial = false
                         interstitialAd = null
                         AdBlockGuard.reportAdFailed(loadAdError.code)
+                        if (interstitialRetryCount < 4 && canShowAdsNow(appCtx)) {
+                            interstitialRetryCount++
+                            ui.postDelayed({ preloadInterstitial(appCtx) }, 45_000L)
+                        }
                     }
                 }
             )
