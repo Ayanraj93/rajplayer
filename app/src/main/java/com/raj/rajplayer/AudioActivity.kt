@@ -361,8 +361,18 @@ class AudioActivity : Activity() {
         })
         col.addView(top, LinearLayout.LayoutParams(MP, WC))
 
-        // ---- album art ----
-        val artSize = Math.min(resources.displayMetrics.widthPixels - dp(64), dp(340))
+        val audioBodyScroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val bodyCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+
+        // ---- album art (auto-scales to fill every screen cleanly) ----
+        val artSize = Math.min(resources.displayMetrics.widthPixels - dp(48), dp(360))
         val artBox = FrameLayout(this)
         artBoxView = artBox
         val g = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ac, 0xFF000000.toInt()))
@@ -382,9 +392,24 @@ class AudioActivity : Activity() {
         artImg = ImageView(this)
         artImg.scaleType = ImageView.ScaleType.CENTER_CROP
         artBox.addView(artImg, FrameLayout.LayoutParams(MP, MP))
-        val alp = LinearLayout.LayoutParams(artSize, artSize)
-        alp.setMargins(0, dp(20), 0, dp(20))
-        col.addView(artBox, alp)
+        val artHolder = FrameLayout(this).apply {
+            minimumHeight = dp(180)
+        }
+        artHolder.addView(artBox, FrameLayout.LayoutParams(artSize, artSize, Gravity.CENTER))
+        artHolder.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val availW = (v.width - dp(8)).coerceAtLeast(dp(150))
+            val availH = (v.height - dp(16)).coerceAtLeast(dp(150))
+            val target = Math.min(availW, availH)
+            val lp = artBox.layoutParams
+            if (lp.width != target || lp.height != target) {
+                lp.width = target
+                lp.height = target
+                artBox.layoutParams = lp
+            }
+        }
+        val artHolderLp = LinearLayout.LayoutParams(MP, dp(220), 1f)
+        artHolderLp.setMargins(0, dp(8), 0, dp(10))
+        bodyCol.addView(artHolder, artHolderLp)
         atomic?.excludeView(artBox)
 
         // ---- title ----
@@ -395,13 +420,13 @@ class AudioActivity : Activity() {
         titleTv.maxLines = 2
         titleTv.ellipsize = TextUtils.TruncateAt.END
         titleTv.setTypeface(null, Typeface.BOLD)
-        col.addView(titleTv, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(titleTv, LinearLayout.LayoutParams(MP, WC))
         subTv = TextView(this)
         subTv.textSize = 13f
         subTv.setTextColor((tc and 0x00FFFFFF) or 0x99000000.toInt())
         subTv.gravity = Gravity.CENTER
         subTv.setPadding(0, dp(4), 0, dp(12))
-        col.addView(subTv, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(subTv, LinearLayout.LayoutParams(MP, WC))
 
         // ---- seek ----
         val seekRow = LinearLayout(this)
@@ -434,7 +459,7 @@ class AudioActivity : Activity() {
         seekRow.addView(curTv)
         seekRow.addView(seek, LinearLayout.LayoutParams(0, WC, 1f))
         seekRow.addView(durTv)
-        col.addView(seekRow, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(seekRow, LinearLayout.LayoutParams(MP, WC))
 
         // ---- transport ----
         val tr = LinearLayout(this)
@@ -468,7 +493,7 @@ class AudioActivity : Activity() {
         tr.addView(playBtn, plp)
         tr.addView(ib("\u23ED", 30f, ic) { Engine.next(this) })
         tr.addView(repBtn)
-        col.addView(tr, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(tr, LinearLayout.LayoutParams(MP, WC))
 
         // Audio seek step uses the same configurable interval as video.
         val audioSeekRow = LinearLayout(this)
@@ -482,7 +507,7 @@ class AudioActivity : Activity() {
             val now = Engine.mp?.time ?: 0L
             Engine.seekTo(now + Prefs.seekSec(this) * 1000L)
         })
-        col.addView(audioSeekRow, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(audioSeekRow, LinearLayout.LayoutParams(MP, WC))
 
         // ---- extras ----
         val ex = LinearLayout(this)
@@ -508,7 +533,7 @@ class AudioActivity : Activity() {
         ex.addView(ib("Boost", 14f, ic) { Dialogs.boost(this) })
         ex.addView(ib("Sleep", 14f, ic) { Dialogs.sleep(this) })
         ex.addView(ib("Queue", 14f, ic) { queueDialog() })
-        col.addView(ex, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(ex, LinearLayout.LayoutParams(MP, WC))
 
         val actionRow = LinearLayout(this)
         actionRow.gravity = Gravity.CENTER
@@ -518,9 +543,28 @@ class AudioActivity : Activity() {
             Hooks.convert(this, listOf(u), listOf(Engine.title), null)
         })
         actionRow.addView(ib("Style Center", 14f, ic) { ProManager.requirePro(this, "Style Center") { showStyleCenter() } })
-        col.addView(actionRow, LinearLayout.LayoutParams(MP, WC))
+        bodyCol.addView(actionRow, LinearLayout.LayoutParams(MP, WC))
 
+        audioBodyScroll.addView(bodyCol, FrameLayout.LayoutParams(MP, WC))
+        col.addView(audioBodyScroll, LinearLayout.LayoutParams(MP, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MP, MP))
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val topInset = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()).top
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetTop
+            }
+            val botInset = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            col.setPadding(dp(20), Math.max(dp(18), topInset + dp(8)), dp(20), Math.max(dp(16), botInset + dp(10)))
+            insets
+        }
+        root.requestApplyInsets()
         if (Prefs.rgbBorder(this)) {
             val rb = RgbBorderView(this)
             rb.visibility = if (videoSession) View.GONE else View.VISIBLE

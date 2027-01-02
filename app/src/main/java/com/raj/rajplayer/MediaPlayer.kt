@@ -387,10 +387,8 @@ class MediaPlayer(val player: ExoPlayer) {
 
             ScaleType.SURFACE_ORIGINAL -> {
                 val effW = (vw * par).toInt().coerceAtLeast(1)
-                if (effW <= frameW && vh <= frameH) {
-                    lp.width = effW
-                    lp.height = vh
-                } else if (frameAspect > aspect) {
+                // True original native aspect ratio scaled cleanly to screen (never tiny raw-pixel box)
+                if (frameAspect > aspect) {
                     lp.height = frameH
                     lp.width = (frameH * aspect).toInt()
                 } else {

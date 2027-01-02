@@ -2381,9 +2381,24 @@ open class PlayerActivity : Activity() {
         audioModeArtBox = artBox
         audioModeArtNote = artNote
         audioModeArtImg = artImg
-        val alp = LinearLayout.LayoutParams(artSize, artSize)
-        alp.setMargins(0, dp(18), 0, dp(18))
-        audioCol.addView(artBox, alp)
+        val audioArtHolder = FrameLayout(this).apply {
+            minimumHeight = dp(180)
+        }
+        audioArtHolder.addView(artBox, FrameLayout.LayoutParams(artSize, artSize, Gravity.CENTER))
+        audioArtHolder.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val availW = (v.width - dp(8)).coerceAtLeast(dp(150))
+            val availH = (v.height - dp(16)).coerceAtLeast(dp(150))
+            val target = Math.min(availW, availH)
+            val lp = artBox.layoutParams
+            if (lp.width != target || lp.height != target) {
+                lp.width = target
+                lp.height = target
+                artBox.layoutParams = lp
+            }
+        }
+        val audioArtLp = LinearLayout.LayoutParams(MP, dp(220), 1f)
+        audioArtLp.setMargins(0, dp(8), 0, dp(10))
+        audioCol.addView(audioArtHolder, audioArtLp)
 
         // ---- title & subtitle ----
         audioModeTitle = TextView(this)
@@ -2524,6 +2539,23 @@ open class PlayerActivity : Activity() {
 
         audioModePanel.visibility = View.GONE
         root.addView(audioModePanel, FrameLayout.LayoutParams(MP, MP))
+        audioModePanel.setOnApplyWindowInsetsListener { v, insets ->
+            val topInset = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()).top
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetTop
+            }
+            val botInset = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            v.setPadding(dp(20), Math.max(dp(18), topInset + dp(8)), dp(20), Math.max(dp(16), botInset + dp(10)))
+            insets
+        }
+        audioModePanel.requestApplyInsets()
 
         val resumeBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
